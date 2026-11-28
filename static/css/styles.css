@@ -950,3 +950,470 @@ main {
         flex: 1 1 calc(50% - 0.6rem);
     }
 }
+
+/* ==========================================================================
+   Inicio de sesión — diseño dividido (formulario + carrusel ilustrado)
+   ========================================================================== */
+.login-shell {
+    width: 100%;
+    max-width: 1040px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 0.75rem;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid var(--pergamo-border);
+    border-radius: 2rem;
+    box-shadow: 0 24px 60px rgba(74, 44, 42, 0.12);
+}
+
+.login-pane {
+    padding: 2rem 2.25rem 1.75rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+}
+
+.login-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 2rem;
+}
+
+.login-brand-mark {
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 0.7rem;
+    background: var(--pergamo-primary);
+    color: #F1CAA3;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.1rem;
+}
+
+.login-brand-name {
+    font-weight: 700;
+    font-size: 1.05rem;
+    color: var(--pergamo-primary);
+    letter-spacing: -0.2px;
+}
+
+.login-brand .login-ufps {
+    margin-left: auto;
+    display: inline-flex;
+}
+
+.login-brand .login-ufps img {
+    height: 44px;
+    width: auto;
+    display: block;
+}
+
+.login-heading {
+    margin-bottom: 1.5rem;
+}
+
+.login-heading h1 {
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.8px;
+    color: var(--pergamo-primary);
+    margin-bottom: 0.4rem;
+}
+
+.login-heading p {
+    color: #7a6f68;
+    font-size: 0.95rem;
+    margin-bottom: 0;
+}
+
+.login-field {
+    margin-bottom: 1.1rem;
+}
+
+.login-field .form-label {
+    margin-bottom: 0.4rem;
+}
+
+.login-control {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.login-control .login-control-icon {
+    position: absolute;
+    left: 1.1rem;
+    color: var(--pergamo-accent);
+    font-size: 1.05rem;
+    pointer-events: none;
+}
+
+.login-control .form-control {
+    background: #F5EEE6;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    padding: 0.85rem 1.2rem 0.85rem 2.95rem;
+    font-size: 0.95rem;
+    width: 100%;
+}
+
+.login-control .form-control::placeholder {
+    color: #b3a79d;
+}
+
+.login-control .form-control:hover {
+    border-color: var(--pergamo-border);
+}
+
+.login-control .form-control:focus {
+    background: #FFFFFF;
+    border-color: var(--pergamo-accent);
+}
+
+.login-control .btn-password-toggle {
+    position: absolute;
+    right: 0.55rem;
+    width: 2.3rem;
+    height: 2.3rem;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #8c8077;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.login-control .btn-password-toggle:hover {
+    color: var(--pergamo-accent);
+    background: rgba(176, 125, 75, 0.1);
+}
+
+#password.form-control {
+    padding-right: 3.2rem;
+}
+
+.login-control .form-control.is-valid,
+.login-control .form-control.is-invalid {
+    background-image: none;
+}
+
+.login-control .form-control.is-invalid {
+    border-color: #dc3545;
+}
+
+.login-control .form-control.is-valid {
+    border-color: #2D5A27;
+}
+
+/* El mensaje de error vive fuera del campo: se muestra con :has() */
+.login-field:has(.is-invalid) > .invalid-feedback {
+    display: block;
+    padding-left: 1.2rem;
+}
+
+.login-options {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin: 0.25rem 0 1.5rem;
+    font-size: 0.85rem;
+}
+
+.login-options .form-check-label {
+    color: #7a6f68;
+}
+
+.login-options .auth-link {
+    font-size: 0.85rem;
+}
+
+.login-submit {
+    width: 100%;
+    border-radius: 999px;
+    padding: 0.95rem 1.5rem;
+    font-size: 1rem;
+    font-weight: 700;
+    box-shadow: 0 10px 22px rgba(74, 44, 42, 0.22);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.login-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    margin: 1.6rem 0 1rem;
+    color: #9a8f86;
+    font-size: 0.82rem;
+}
+
+.login-divider::before,
+.login-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--pergamo-border);
+}
+
+.login-register {
+    width: 100%;
+    border-radius: 999px;
+    padding: 0.8rem 1.5rem;
+    border: 1.5px solid var(--pergamo-border);
+    background: #FFFFFF;
+    color: var(--pergamo-primary);
+    font-weight: 600;
+    font-size: 0.95rem;
+    transition: all 0.2s ease;
+}
+
+.login-register:hover {
+    border-color: var(--pergamo-accent);
+    color: var(--pergamo-primary);
+    background: #FBF8F5;
+}
+
+/* --- Panel ilustrado --- */
+.login-visual {
+    position: relative;
+    border-radius: 1.5rem;
+    overflow: hidden;
+    min-height: 560px;
+    background: var(--pergamo-primary);
+    isolation: isolate;
+}
+
+.login-slides,
+.login-slide {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+}
+
+.login-slide {
+    opacity: 0;
+    transition: opacity 0.7s ease;
+    pointer-events: none;
+}
+
+.login-slide.is-active {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.login-slide img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.login-slide::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(43, 24, 13, 0.05) 30%, rgba(43, 24, 13, 0.82) 100%);
+}
+
+.login-slide figcaption {
+    position: absolute;
+    left: 1.75rem;
+    right: 1.75rem;
+    bottom: 5.25rem;
+    z-index: 1;
+    color: #FFFFFF;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.login-slide figcaption strong {
+    font-size: 1.55rem;
+    line-height: 1.2;
+    font-weight: 800;
+    letter-spacing: -0.4px;
+}
+
+.login-slide figcaption span {
+    font-size: 0.95rem;
+    color: rgba(255, 255, 255, 0.88);
+    max-width: 30rem;
+}
+
+.login-visual-controls {
+    position: absolute;
+    left: 1.75rem;
+    right: 1.5rem;
+    bottom: 1.5rem;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.login-dots {
+    display: flex;
+    gap: 0.45rem;
+}
+
+.login-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.45);
+    transition: all 0.25s ease;
+    cursor: pointer;
+}
+
+.login-dot.is-active {
+    width: 1.6rem;
+    background: #FFFFFF;
+}
+
+.login-arrows {
+    display: flex;
+    gap: 0.6rem;
+}
+
+.login-arrow {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    background: rgba(255, 255, 255, 0.14);
+    color: #FFFFFF;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    backdrop-filter: blur(6px);
+    transition: all 0.2s ease;
+    cursor: pointer;
+}
+
+.login-arrow:hover {
+    background: #FFFFFF;
+    color: var(--pergamo-primary);
+}
+
+.login-arrow:focus-visible,
+.login-dot:focus-visible {
+    outline: 2px solid #FFFFFF;
+    outline-offset: 2px;
+}
+
+@media (max-width: 991.98px) {
+    .login-shell {
+        grid-template-columns: minmax(0, 1fr);
+        max-width: 520px;
+        border-radius: 1.5rem;
+    }
+
+    .login-visual {
+        display: none;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .login-shell {
+        padding: 0.35rem;
+        border-radius: 1.25rem;
+    }
+
+    .login-pane {
+        padding: 1.5rem 1.15rem 1.25rem;
+    }
+
+    .login-heading h1 {
+        font-size: 1.65rem;
+    }
+
+    .login-brand {
+        margin-bottom: 1.5rem;
+    }
+
+    .login-brand .login-ufps img {
+        height: 38px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .login-slide,
+    .login-dot,
+    .login-arrow {
+        transition: none;
+    }
+}
+
+/* --- Registro: variante ancha del diseño dividido --- */
+.login-shell.register-shell {
+    max-width: 1180px;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+}
+
+.register-shell .login-visual {
+    min-height: 0;
+}
+
+.register-shell .login-pane {
+    justify-content: flex-start;
+}
+
+/* Campos con forma de píldora en formularios largos (sin envoltorio extra) */
+.login-form-soft .form-control,
+.login-form-soft .form-select {
+    background-color: #F5EEE6;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    padding: 0.8rem 1.2rem;
+    font-size: 0.93rem;
+}
+
+.login-form-soft .form-select {
+    padding-right: 2.5rem;
+}
+
+.login-form-soft .form-control::placeholder {
+    color: #b3a79d;
+}
+
+.login-form-soft .form-control:hover,
+.login-form-soft .form-select:hover {
+    border-color: var(--pergamo-border);
+}
+
+.login-form-soft .form-control:focus,
+.login-form-soft .form-select:focus {
+    background-color: #FFFFFF;
+    border-color: var(--pergamo-accent);
+}
+
+.login-form-soft .form-control.is-invalid,
+.login-form-soft .form-select.is-invalid {
+    border-color: #dc3545;
+}
+
+.login-form-soft .form-control.is-valid,
+.login-form-soft .form-select.is-valid {
+    border-color: #2D5A27;
+}
+
+.login-form-soft .invalid-feedback {
+    padding-left: 1.2rem;
+}
+
+@media (max-width: 991.98px) {
+    .login-shell.register-shell {
+        grid-template-columns: minmax(0, 1fr);
+        max-width: 640px;
+    }
+}
