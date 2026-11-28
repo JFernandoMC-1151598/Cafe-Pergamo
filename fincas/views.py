@@ -106,6 +106,7 @@ from .services import (
     registrar_venta_lote,
     obtener_venta_lote,
     resumen_panel_productor,
+    resumen_flujo_produccion,
     resumen_trazabilidad_productor,
     cambiar_estado_lote,
     lote_esta_en_beneficio,
@@ -762,6 +763,7 @@ def mis_fincas_view(request):
             "fincas": fincas,
             "fincas_geo": fincas_geo,
             "trazabilidad": trazabilidad,
+            "produccion": resumen_flujo_produccion(productor_id),
             "panel": resumen_panel_productor(productor_id, trazabilidad),
         },
     )

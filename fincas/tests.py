@@ -19,7 +19,7 @@ Integración de:
 import base64
 import json
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 import os
 from unittest.mock import MagicMock, patch
@@ -92,6 +92,7 @@ from fincas.services import (
     obtener_venta_lote,
     listar_ventas_productor,
     listar_compras_comprador,
+    resumen_flujo_produccion,
     resumen_trazabilidad_productor,
     transicionar_estado_comercial,
     registrar_manifestacion_interes,
@@ -11336,25 +11337,21 @@ class TrazabilidadProductorTests(FixtureEstadosLoteBase):
         self.assertEqual(resumen["por_estado"], [{"nombre": "Sin estado", "total": 1}])
         self.assertEqual(resumen["por_proceso"], [{"nombre": "Sin proceso", "total": 1}])
 
-    # ------------------------- graficos en Mis Fincas -------------------------
-    def test_mis_fincas_muestra_los_graficos_solo_con_datos_propios(self):
+    # ------------------------- bloque en Mis Fincas -------------------------
+    def test_mis_fincas_muestra_la_trazabilidad_solo_con_datos_propios(self):
         self._lote("LOTETRZ06", self.recoleccion)
         self._otro_productor_con_lote()
         resp = self.client.get(reverse("mis_fincas"))
         self.assertContains(resp, "Trazabilidad de mi producción")
-        for canvas in (
-            "grafico-kg-cosecha", "grafico-lotes-cosecha",
-            "grafico-lotes-estado", "grafico-lotes-proceso", "datos-trazabilidad",
-        ):
-            self.assertContains(resp, canvas)
+        self.assertContains(resp, "trazabilidad-produccion")
         self.assertContains(resp, "Finca Estados")
         self.assertNotContains(resp, "Finca Vecina")
 
-    def test_mis_fincas_sin_cosechas_muestra_mensaje_en_vez_de_graficos(self):
+    def test_mis_fincas_sin_cosechas_muestra_mensaje_en_vez_de_la_trazabilidad(self):
         Cosecha.objects.filter(pk=self.cosecha.pk).update(activo=False)
         resp = self.client.get(reverse("mis_fincas"))
         self.assertContains(resp, "Aún no tienes cosechas registradas")
-        self.assertNotContains(resp, "grafico-kg-cosecha")
+        self.assertNotContains(resp, "Cómo va tu producción")
 
     # ------------------------ linea de tiempo en Mis Lotes ------------------------
     def test_mis_lotes_incluye_la_linea_de_tiempo_con_etapas_y_proceso(self):
@@ -12899,3 +12896,202 @@ class CatalogoImagenPorProcesoTests(CatalogoDisenoVitrinaTests):
         from django.contrib.staticfiles import finders
         for nombre in ("lavado", "honey", "natural", "anaerobico", "generico"):
             self.assertIsNotNone(finders.find("img/procesos/%s.jpg" % nombre), nombre)
+
+
+class FlujoProduccionTests(FixtureEstadosLoteBase):
+    """
+    "Trazabilidad de mi producción" en Mis Fincas: flujo por etapa, línea de
+    tiempo por finca y resumen por finca, solo con datos del productor.
+    """
+
+    HOY = date(2026, 11, 28)
+
+    def _resumen(self):
+        return resumen_flujo_produccion(self.productor_id, hoy=self.HOY)
+
+    def _etapas(self, resumen):
+        return {e["codigo"]: e for e in resumen["flujo"]["etapas"]}
+
+    # ------------------------------ servicio ------------------------------
+    def test_cuenta_lotes_y_kilos_por_etapa(self):
+        self._lote("FLJ01", self.recoleccion)
+        self._lote("FLJ02", self.recoleccion)
+        self._lote("FLJ03", self.almacenado)
+        resumen = self._resumen()
+        etapas = self._etapas(resumen)
+        self.assertEqual(etapas["RECOLECCION"]["lotes"], 2)
+        self.assertEqual(etapas["RECOLECCION"]["kg"], Decimal("200.00"))
+        self.assertEqual(etapas["ALMACENADO"]["lotes"], 1)
+        self.assertEqual(etapas["VENDIDO"]["lotes"], 0)
+        self.assertEqual(resumen["flujo"]["kg_cosechados"], Decimal("1000.00"))
+        self.assertEqual(resumen["flujo"]["kg_en_lotes"], Decimal("300.00"))
+        self.assertEqual(resumen["flujo"]["kg_sin_lotear"], Decimal("700.00"))
+        self.assertEqual(resumen["flujo"]["en_lotes_pct"], 30)
+        self.assertEqual(etapas["RECOLECCION"]["porcentaje"], 67)
+
+    def test_usa_el_nombre_del_catalogo_para_cada_etapa(self):
+        self._lote("FLJ04", self.beneficio, etapa_beneficio="LAVADO", fecha_etapa=date(2026, 10, 5))
+        etapas = self._etapas(self._resumen())
+        self.assertEqual(etapas["BENEFICIO"]["nombre"], "En Beneficio")
+        self.assertEqual(etapas["PUBLICADO"]["nombre"], "Publicado")
+
+    def test_el_estado_secado_retirado_cuenta_como_beneficio(self):
+        self._lote("FLJ05", self.secado)
+        etapas = self._etapas(self._resumen())
+        self.assertEqual(etapas["BENEFICIO"]["lotes"], 1)
+
+    def test_lote_sin_estado_va_a_la_etapa_sin_estado(self):
+        Lote.objects.create(codigo="FLJ06", cosecha=self.cosecha, cantidad=Decimal("50.00"))
+        resumen = self._resumen()
+        otra = self._etapas(resumen)["OTRO"]
+        self.assertEqual(otra["nombre"], "Sin estado")
+        self.assertEqual(otra["lotes"], 1)
+
+    def test_lote_vendido_cuenta_en_vendido_aunque_siga_publicado(self):
+        lote = self._lote("FLJ07", self.almacenado)
+        Lote.objects.filter(pk=lote.pk).update(estado_comercial=Lote.EstadoComercial.VENDIDO)
+        etapas = self._etapas(self._resumen())
+        self.assertEqual(etapas["VENDIDO"]["lotes"], 1)
+        self.assertEqual(etapas["ALMACENADO"]["lotes"], 0)
+
+    def test_no_cuenta_lotes_inactivos_ni_de_otros_productores(self):
+        lote = self._lote("FLJ08", self.recoleccion)
+        Lote.objects.filter(pk=lote.pk).update(activo=False)
+        finca = Finca.objects.create(
+            nombre="Finca Ajena Flujo", productor_id=uuid.uuid4(),
+            municipio=Municipio.objects.filter(nombre="Toledo").first(), activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=self.cosecha.variedad, fecha_cosecha=date(2026, 9, 1),
+            cantidad_total=Decimal("700.00"), cantidad_disponible=Decimal("600.00"), activo=True,
+        )
+        Lote.objects.create(codigo="FLJAJENO", cosecha=cosecha, cantidad=Decimal("100.00"),
+                            estado_lote=self.recoleccion)
+        resumen = self._resumen()
+        self.assertEqual(resumen["flujo"]["total_lotes"], 0)
+        self.assertEqual([t["nombre"] for t in resumen["tarjetas"]], ["Finca Estados"])
+
+    def test_sin_cosechas_no_hay_nada_que_mostrar(self):
+        Cosecha.objects.filter(pk=self.cosecha.pk).update(activo=False)
+        resumen = self._resumen()
+        self.assertEqual(resumen["total_cosechas"], 0)
+        self.assertEqual(resumen["linea"]["carriles"], [])
+        self.assertEqual(resumen["tarjetas"], [])
+
+    # --------------------------- línea de tiempo ---------------------------
+    def test_lote_en_recoleccion_tiene_un_tramo_hasta_hoy(self):
+        self._lote("FLJ09", self.recoleccion)
+        carril = self._resumen()["linea"]["carriles"][0]
+        self.assertEqual(carril["finca"], "Finca Estados")
+        lote = carril["lotes"][0]
+        self.assertEqual(lote["codigo"], "FLJ09")
+        self.assertEqual([t["codigo"] for t in lote["tramos"]], ["RECOLECCION"])
+        self.assertIn("1 oct → hoy (58 días)", lote["tramos"][0]["tip"])
+
+    def test_lote_en_beneficio_pasa_por_recoleccion_y_beneficio(self):
+        self._lote("FLJ10", self.beneficio, etapa_beneficio="FERMENTACION", fecha_etapa=date(2026, 10, 5))
+        lote = self._resumen()["linea"]["carriles"][0]["lotes"][0]
+        self.assertEqual([t["codigo"] for t in lote["tramos"]], ["RECOLECCION", "BENEFICIO"])
+        self.assertIn("5 oct → hoy", lote["tramos"][1]["tip"])
+
+    def test_lote_publicado_y_vendido_muestra_hitos(self):
+        lote = self._lote("FLJ11", self.almacenado)
+        publicado = self._estado("PUBLICADO", "Publicado")
+        Lote.objects.filter(pk=lote.pk).update(
+            estado_lote=publicado, publicado_en_catalogo=True,
+            creado_en=timezone.make_aware(datetime(2026, 10, 2, 9, 0)),
+            fecha_publicacion=timezone.make_aware(datetime(2026, 11, 10, 9, 0)),
+        )
+        carril = self._resumen()["linea"]["carriles"][0]
+        fila = carril["lotes"][0]
+        self.assertEqual([h["tipo"] for h in fila["hitos"]], ["publicado"])
+        self.assertIn("10 nov", fila["hitos"][0]["tip"])
+        self.assertEqual(fila["tramos"][-1]["codigo"], "PUBLICADO")
+
+    def test_marca_los_lotes_que_llevan_mas_de_30_dias_en_una_etapa_previa(self):
+        self._lote("FLJ12", self.recoleccion)
+        resumen = self._resumen()
+        self.assertEqual(resumen["kpis"]["atencion"], 1)
+        fila = resumen["linea"]["carriles"][0]["lotes"][0]
+        self.assertTrue(fila["alerta"])
+        self.assertEqual(fila["alerta_texto"], "58 d en Recolección")
+        reciente = resumen_flujo_produccion(self.productor_id, hoy=date(2026, 10, 20))
+        self.assertEqual(reciente["kpis"]["atencion"], 0)
+
+    def test_posiciones_estan_entre_0_y_100(self):
+        self._lote("FLJ13", self.recoleccion)
+        linea = self._resumen()["linea"]
+        self.assertTrue(0 <= linea["hoy_pct"] <= 100)
+        tramo = linea["carriles"][0]["lotes"][0]["tramos"][0]
+        self.assertTrue(0 <= tramo["izquierda"] <= 100)
+        self.assertEqual(linea["meses"][0]["nombre"], "Sep")
+
+    # ---------------------------- tarjetas y tabla ----------------------------
+    def test_tarjeta_de_finca_resume_kilos_lotes_y_procesos(self):
+        self._lote("FLJ14", self.recoleccion)
+        tarjeta = self._resumen()["tarjetas"][0]
+        self.assertEqual(tarjeta["nombre"], "Finca Estados")
+        self.assertEqual(tarjeta["ubicacion"], "Toledo, Norte de Santander")
+        self.assertEqual(tarjeta["kg_cosechados_texto"], "1.000")
+        self.assertEqual(tarjeta["en_lotes_pct"], 10)
+        self.assertEqual(tarjeta["lotes"], 1)
+        self.assertEqual(tarjeta["ultima_cosecha_texto"], "1 oct")
+        self.assertEqual(tarjeta["procesos"][0]["nombre"], "Lavado Estados")
+        codigos = [p["codigo"] for p in tarjeta["partes"]]
+        self.assertEqual(codigos, ["RECOLECCION", "SINLOTEAR"])
+
+    def test_tabla_lista_cada_lote_con_su_etapa(self):
+        self._lote("FLJ15", self.recoleccion)
+        fila = self._resumen()["tabla"][0]
+        self.assertEqual(fila["codigo"], "FLJ15")
+        self.assertEqual(fila["etapa"], "Recolección")
+        self.assertEqual(fila["dias"], 58)
+        self.assertTrue(fila["atencion"])
+
+    def test_formato_de_kilos_con_separador_de_miles(self):
+        from fincas.services import _kg_texto
+        self.assertEqual(_kg_texto(Decimal("12345.50")), "12.345,5")
+        self.assertEqual(_kg_texto(Decimal("1000")), "1.000")
+        self.assertEqual(_kg_texto(Decimal("0.25")), "0,25")
+
+    # ------------------------------- pantalla -------------------------------
+    def test_mis_fincas_dibuja_flujo_linea_de_tiempo_y_tarjetas(self):
+        self._lote("FLJ16", self.recoleccion)
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertContains(resp, "Trazabilidad de mi producción")
+        self.assertContains(resp, "Cómo va tu producción")
+        self.assertContains(resp, "Línea de tiempo de tus lotes")
+        self.assertContains(resp, "Resumen por finca")
+        self.assertContains(resp, "tz-etapa-recoleccion")
+        self.assertContains(resp, "FLJ16")
+        self.assertContains(resp, "trazabilidad_flujo.js")
+        self.assertContains(resp, "Ver los lotes como tabla")
+
+    def test_mis_fincas_ya_no_carga_chartjs_ni_los_canvas(self):
+        self._lote("FLJ17", self.recoleccion)
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertNotContains(resp, "chart.umd")
+        self.assertNotContains(resp, "<canvas")
+        self.assertNotContains(resp, "grafico-kg-cosecha")
+
+    def test_mis_fincas_no_muestra_datos_de_otro_productor(self):
+        self._lote("FLJ18", self.recoleccion)
+        finca = Finca.objects.create(
+            nombre="Finca Vecina Flujo", productor_id=uuid.uuid4(),
+            municipio=Municipio.objects.filter(nombre="Toledo").first(), activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=self.cosecha.variedad, fecha_cosecha=date(2026, 9, 1),
+            cantidad_total=Decimal("700.00"), cantidad_disponible=Decimal("600.00"), activo=True,
+        )
+        Lote.objects.create(codigo="FLJVECINO", cosecha=cosecha, cantidad=Decimal("100.00"),
+                            estado_lote=self.recoleccion)
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertNotContains(resp, "Finca Vecina Flujo")
+        self.assertNotContains(resp, "FLJVECINO")
+
+    def test_posiciones_css_usan_punto_decimal(self):
+        self._lote("FLJ19", self.recoleccion)
+        html = self.client.get(reverse("mis_fincas")).content.decode()
+        self.assertNotRegex(html, r"style=\"left: \d+,\d+%")
+        self.assertNotRegex(html, r"flex: \d+,\d+ 1 0")

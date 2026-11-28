@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% load rbac_tags %}
+{% load l10n %}
 
 {% block title %}Mis Fincas — Café Pérgamo{% endblock %}
 
@@ -165,31 +166,191 @@
         </div>
     </div>
 
-    <!-- Trazabilidad de la producción: cosechas → lotes de cada cosecha → estado y proceso -->
-    <div class="panel-tarjeta mb-4">
+    <!-- Trazabilidad de la producción: flujo por etapa, línea de tiempo por finca y resumen de cada finca -->
+    <div class="panel-tarjeta mb-4 tz" id="trazabilidad-produccion">
         <h2 class="panel-tarjeta-titulo">
             <i class="bi bi-diagram-3"></i> Trazabilidad de mi producción
         </h2>
-        {% if trazabilidad.total_cosechas %}
-        {{ trazabilidad|json_script:"datos-trazabilidad" }}
-        <div class="row g-4">
-            <div class="col-12 col-lg-6">
-                <h3 class="panel-grafico-titulo">Kg por cosecha</h3>
-                <div style="position: relative; height: 300px;"><canvas id="grafico-kg-cosecha" aria-label="Kilogramos por cosecha: total, en lotes y disponible" role="img"></canvas></div>
+        {% if produccion.total_cosechas %}
+        {% localize off %}
+        <!-- 1. Indicadores del flujo -->
+        <div class="tz-kpis">
+            <div class="tz-kpi">
+                <span class="tz-kpi-etiqueta">Publicados en el catálogo</span>
+                <span class="tz-kpi-valor">{{ produccion.kpis.publicados_lotes }} <small>lote{{ produccion.kpis.publicados_lotes|pluralize }}</small></span>
+                <span class="tz-kpi-detalle">{{ produccion.kpis.publicados_kg_texto }} kg</span>
             </div>
-            <div class="col-12 col-lg-6">
-                <h3 class="panel-grafico-titulo">Lotes por cosecha (coloreado por finca)</h3>
-                <div style="position: relative; height: 300px;"><canvas id="grafico-lotes-cosecha" aria-label="Cantidad de lotes por cosecha" role="img"></canvas></div>
+            <div class="tz-kpi">
+                <span class="tz-kpi-etiqueta">Vendidos</span>
+                <span class="tz-kpi-valor">{{ produccion.kpis.vendidos_lotes }} <small>lote{{ produccion.kpis.vendidos_lotes|pluralize }}</small></span>
+                <span class="tz-kpi-detalle">{{ produccion.kpis.vendidos_kg_texto }} kg</span>
             </div>
-            <div class="col-12 col-md-6">
-                <h3 class="panel-grafico-titulo">Lotes por estado del lote</h3>
-                <div style="position: relative; height: 280px;"><canvas id="grafico-lotes-estado" aria-label="Lotes por estado del lote" role="img"></canvas></div>
-            </div>
-            <div class="col-12 col-md-6">
-                <h3 class="panel-grafico-titulo">Lotes por proceso de beneficio</h3>
-                <div style="position: relative; height: 280px;"><canvas id="grafico-lotes-proceso" aria-label="Lotes por proceso de beneficio" role="img"></canvas></div>
+            <div class="tz-kpi{% if produccion.kpis.atencion %} tz-kpi-alerta{% endif %}">
+                <span class="tz-kpi-etiqueta">Requieren atención</span>
+                <span class="tz-kpi-valor">{{ produccion.kpis.atencion }} <small>lote{{ produccion.kpis.atencion|pluralize }}</small></span>
+                <span class="tz-kpi-detalle">Más de {{ produccion.kpis.dias_alerta }} días en la misma etapa</span>
             </div>
         </div>
+
+        <!-- 2. Flujo: de lo cosechado a lo que ya está en lotes, y de ahí a cada etapa -->
+        <h3 class="tz-subtitulo">Cómo va tu producción</h3>
+        <div class="tz-barra-titulo">
+            <strong>1 · De lo cosechado, ¿cuánto ya está en lotes?</strong>
+            <span>{{ produccion.flujo.kg_cosechados_texto }} kg cosechados</span>
+        </div>
+        <div class="tz-barra" role="img"
+            aria-label="{{ produccion.flujo.en_lotes_pct }}% de lo cosechado ya está en lotes">
+            {% if produccion.flujo.kg_en_lotes %}
+            <div class="tz-seg tz-en-lotes" style="flex: {{ produccion.flujo.kg_en_lotes|unlocalize }} 1 0" tabindex="0"
+                data-tip="Ya en lotes&#10;{{ produccion.flujo.kg_en_lotes_texto }} kg&#10;{{ produccion.flujo.en_lotes_pct }}% de lo cosechado">
+                {% if produccion.flujo.en_lotes_pct >= 8 %}<span>{{ produccion.flujo.en_lotes_pct }}%</span>{% endif %}
+            </div>
+            {% endif %}
+            {% if produccion.flujo.kg_sin_lotear %}
+            <div class="tz-seg tz-sin-lotear" style="flex: {{ produccion.flujo.kg_sin_lotear|unlocalize }} 1 0" tabindex="0"
+                data-tip="Sin lotear&#10;{{ produccion.flujo.kg_sin_lotear_texto }} kg&#10;{{ produccion.flujo.sin_lotear_pct }}% de lo cosechado">
+                {% if produccion.flujo.sin_lotear_pct >= 8 %}<span>{{ produccion.flujo.sin_lotear_pct }}%</span>{% endif %}
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="tz-barra-titulo tz-espaciado">
+            <strong>2 · De lo que está en lotes, ¿en qué etapa va?</strong>
+            <span>{{ produccion.flujo.kg_en_lotes_texto }} kg en {{ produccion.flujo.total_lotes }} lote{{ produccion.flujo.total_lotes|pluralize }}</span>
+        </div>
+        {% if produccion.flujo.etapas_con_lotes %}
+        <div class="tz-barra" role="img" aria-label="Kilos en lotes por etapa">
+            {% for etapa in produccion.flujo.etapas_con_lotes %}
+            <div class="tz-seg tz-etapa-{{ etapa.codigo|lower }}" style="flex: {{ etapa.kg|unlocalize }} 1 0" tabindex="0"
+                data-tip="{{ etapa.tip }}">
+                {% if etapa.porcentaje >= 8 %}<span>{{ etapa.porcentaje }}%</span>{% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-muted small mb-0">Aún no hay lotes registrados en tus cosechas.</p>
+        {% endif %}
+        <ul class="tz-leyenda" aria-label="Etapas del lote">
+            {% for etapa in produccion.flujo.etapas %}
+            <li><i class="tz-etapa-{{ etapa.codigo|lower }}"></i>{{ etapa.nombre }}
+                <b>{{ etapa.lotes }}</b></li>
+            {% endfor %}
+        </ul>
+
+        <!-- 3. Línea de tiempo por finca -->
+        {% if produccion.linea.carriles %}
+        <h3 class="tz-subtitulo">Línea de tiempo de tus lotes</h3>
+        <p class="tz-nota">Cada barra es un lote: crece desde la cosecha y cambia de color en cada etapa. Pasa el cursor por una barra para ver sus fechas.</p>
+        <div class="tz-linea-scroll">
+            <div class="tz-linea">
+                <div class="tz-linea-cabecera">
+                    <div></div>
+                    <div class="tz-eje">
+                        {% for mes in produccion.linea.meses %}
+                        <div class="tz-mes" style="left: {{ mes.izquierda|unlocalize }}%; width: {{ mes.ancho|unlocalize }}%">{{ mes.nombre }}{% if forloop.first or mes.nombre == "Ene" %} {{ mes.anio }}{% endif %}</div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% for carril in produccion.linea.carriles %}
+                <div class="tz-carril">
+                    <div class="tz-carril-titulo"><b>{{ carril.finca }}</b><span>{{ carril.resumen }}</span></div>
+                    <div class="tz-pista">
+                        <div class="tz-cuadricula" aria-hidden="true">
+                            {% for x in produccion.linea.cuadricula %}<i style="left: {{ x|unlocalize }}%"></i>{% endfor %}
+                        </div>
+                        {% for lote in carril.lotes %}
+                        <div class="tz-fila">
+                            <span class="tz-codigo" style="left: {{ lote.izquierda|unlocalize }}%">{{ lote.codigo }}</span>
+                            {% for tramo in lote.tramos %}
+                            <div class="tz-tramo tz-etapa-{{ tramo.codigo|lower }}{% if tramo.primero %} tz-primero{% endif %}{% if tramo.ultimo %} tz-ultimo{% endif %}"
+                                style="left: {{ tramo.izquierda|unlocalize }}%; width: calc({{ tramo.ancho|unlocalize }}% - 2px)" tabindex="0"
+                                data-tip="{{ tramo.tip }}"></div>
+                            {% endfor %}
+                            {% for hito in lote.hitos %}
+                            <svg class="tz-hito tz-hito-{{ hito.tipo }}" style="left: {{ hito.izquierda|unlocalize }}%" viewBox="0 0 18 18"
+                                tabindex="0" role="img" aria-label="{{ hito.tip }}" data-tip="{{ hito.tip }}"><path d="M9 1 L17 9 L9 17 L1 9 Z"/></svg>
+                            {% endfor %}
+                            {% if lote.alerta %}
+                            <span class="tz-alerta" style="left: calc({{ lote.alerta_izquierda|unlocalize }}% + 10px)">⏱ {{ lote.alerta_texto }}</span>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endfor %}
+                <div class="tz-hoy-capa"><div class="tz-hoy" style="left: {{ produccion.linea.hoy_pct|unlocalize }}%"><b>Hoy · {{ produccion.linea.hoy_texto }}</b></div></div>
+            </div>
+        </div>
+        <ul class="tz-leyenda">
+            {% for etapa in produccion.flujo.etapas %}
+            <li><i class="tz-etapa-{{ etapa.codigo|lower }}"></i>{{ etapa.nombre }}</li>
+            {% endfor %}
+            <li>◇ publicado en el catálogo</li>
+            <li>◆ vendido</li>
+            <li>⏱ más de {{ produccion.kpis.dias_alerta }} días en la misma etapa</li>
+        </ul>
+        {% endif %}
+
+        <!-- 4. Resumen por finca -->
+        <h3 class="tz-subtitulo">Resumen por finca</h3>
+        <div class="tz-fincas">
+            {% for finca in produccion.tarjetas %}
+            <article class="tz-finca">
+                <h4>{{ finca.nombre }}</h4>
+                <div class="tz-finca-ubicacion">{{ finca.ubicacion|default:"Sin municipio" }}</div>
+                <div class="tz-finca-kg"><b>{{ finca.kg_cosechados_texto }}</b><span>kg cosechados · {{ finca.en_lotes_pct }}% ya en lotes</span></div>
+                <div class="tz-mini" role="img" aria-label="Distribución de los kilos de {{ finca.nombre }} por etapa">
+                    {% for parte in finca.partes %}
+                    <div class="{% if parte.codigo == 'SINLOTEAR' %}tz-sin-lotear{% else %}tz-etapa-{{ parte.codigo|lower }}{% endif %}"
+                        style="flex: {{ parte.kg|unlocalize }} 1 0" tabindex="0" data-tip="{{ parte.tip }}"></div>
+                    {% endfor %}
+                </div>
+                <div class="tz-finca-meta">
+                    <span>Cosechas <b>{{ finca.cosechas }}</b></span>
+                    <span>Lotes <b>{{ finca.lotes }}</b></span>
+                    <span>Última cosecha <b>{{ finca.ultima_cosecha_texto }}</b></span>
+                </div>
+                {% if finca.procesos %}
+                <div class="tz-chips">
+                    {% for proceso in finca.procesos %}
+                    <span class="tz-chip"><i class="tz-proceso-{{ proceso.clase }}"></i>{{ proceso.nombre }}</span>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </article>
+            {% endfor %}
+        </div>
+
+        <!-- 5. Vista en tabla (accesible, sin depender del color) -->
+        {% if produccion.tabla %}
+        <details class="tz-tabla">
+            <summary>Ver los lotes como tabla</summary>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Lote</th><th>Finca</th><th class="text-end">Kg</th><th>Proceso</th>
+                            <th>Etapa actual</th><th>Desde</th><th class="text-end">Días en la etapa</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for fila in produccion.tabla %}
+                        <tr>
+                            <td><b>{{ fila.codigo }}</b></td>
+                            <td>{{ fila.finca }}</td>
+                            <td class="text-end">{{ fila.kg_texto }}</td>
+                            <td>{{ fila.proceso }}</td>
+                            <td>{{ fila.etapa }}{% if fila.atencion %} <span class="tz-etiqueta-atencion">Requiere atención</span>{% endif %}</td>
+                            <td>{{ fila.desde_texto }}</td>
+                            <td class="text-end">{{ fila.dias }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        {% endif %}
+        {% endlocalize %}
         {% else %}
         <p class="text-muted mb-0">Aún no tienes cosechas registradas. Cuando registres cosechas y lotes verás aquí su trazabilidad completa.</p>
         {% endif %}
@@ -243,9 +404,7 @@
 
 {% block extra_js %}
 <script src="{% static 'js/mis_fincas.js' %}"></script>
-{% if trazabilidad.total_cosechas %}
-<!-- Chart.js para los gráficos de trazabilidad -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-<script src="{% static 'js/trazabilidad_graficos.js' %}"></script>
+{% if produccion.total_cosechas %}
+<script src="{% static 'js/trazabilidad_flujo.js' %}"></script>
 {% endif %}
 {% endblock %}

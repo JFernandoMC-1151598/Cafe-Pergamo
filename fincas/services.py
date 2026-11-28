@@ -14,7 +14,7 @@ Subtarea: SCRUM-175 / HU18-ST2: Definir la estructura y generación del identifi
 """
 
 import base64
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import io
 import os
@@ -3169,3 +3169,406 @@ def listar_compras_comprador(*, comprador_id):
     return VentaLote.objects.select_related(
         "lote", "lote__cosecha__finca", "negociacion"
     ).filter(comprador_id=comprador_id).order_by("-fecha_venta", "-id")
+
+
+# ==============================================================================
+# FLUJO DE LA PRODUCCIÓN: etapas, línea de tiempo y resumen por finca ("Mis Fincas")
+# ==============================================================================
+
+# Etapas que se muestran en el flujo, en orden: las fases del lote (catálogo
+# EstadoLote). "OTRO" agrupa los lotes sin estado o con un estado personalizado.
+ETAPAS_FLUJO = (
+    ("RECOLECCION", "Recolección"),
+    ("BENEFICIO", "Beneficio"),
+    ("ALMACENADO", "Almacenado"),
+    ("CATACION", "Catación"),
+    ("PUBLICADO", "Publicado"),
+    ("VENDIDO", "Vendido"),
+)
+CODIGO_ETAPA_OTRA = "OTRO"
+# Un lote que lleva más de estos días en una etapa previa a la publicación
+# aparece marcado en la línea de tiempo como "requiere atención".
+DIAS_ALERTA_ETAPA = 30
+_MESES_CORTOS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+_MESES_LARGOS = (
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+)
+
+
+def _fecha_corta(valor: date) -> str:
+    return f"{valor.day} {_MESES_CORTOS[valor.month - 1]}"
+
+
+def _kg_texto(valor) -> str:
+    """12345.5 -> '12.345,5' (miles con punto, decimales con coma, sin ceros sobrantes)."""
+    cifra = Decimal(str(valor)).quantize(Decimal("0.01"))
+    entero, _, decimales = f"{cifra:,.2f}".partition(".")
+    decimales = decimales.rstrip("0")
+    texto = entero.replace(",", ".")
+    return f"{texto},{decimales}" if decimales else texto
+
+
+def _a_fecha(valor) -> Optional[date]:
+    if valor is None:
+        return None
+    if hasattr(valor, "date"):
+        if timezone.is_aware(valor):
+            valor = timezone.localtime(valor)
+        return valor.date()
+    return valor
+
+
+def _porcentaje(parte, total) -> int:
+    return int(round(parte * 100 / total)) if total else 0
+
+
+def _clase_proceso(nombre_proceso: Optional[str]) -> str:
+    """lavado | honey | natural | anaerobico | generico (color de la etiqueta del proceso)."""
+    from usuarios.templatetags.catalogo_tags import foto_proceso
+
+    return foto_proceso(nombre_proceso) if nombre_proceso else "generico"
+
+
+def _codigo_etapa_lote(lote: Lote) -> str:
+    """Etapa del flujo en la que está un lote (la venta manda sobre la fase general)."""
+    if lote.estado_comercial in (Lote.EstadoComercial.VENDIDO, Lote.EstadoComercial.CERRADO):
+        return "VENDIDO"
+    codigo = ((lote.estado_lote.codigo if lote.estado_lote_id else "") or "").strip().upper()
+    codigo = CODIGO_FASE_EQUIVALENTE.get(codigo, codigo)
+    codigos = [c for c, _ in ETAPAS_FLUJO]
+    return codigo if codigo in codigos else CODIGO_ETAPA_OTRA
+
+
+def _segmentos_lote(lote: Lote, codigo_etapa: str, hoy: date) -> dict:
+    """
+    Tramos de la línea de tiempo de un lote. Las fechas conocidas son: la cosecha,
+    la primera y la última etapa de beneficio registradas, la publicación y la venta.
+    El tramo de la etapa actual llega hasta hoy; el de un lote vendido, hasta la venta.
+    """
+    inicio = min(lote.cosecha.fecha_cosecha, hoy)
+    indice = [c for c, _ in ETAPAS_FLUJO].index(codigo_etapa) if codigo_etapa != CODIGO_ETAPA_OTRA else -1
+
+    etapas = sorted(e.fecha for e in lote.etapas_beneficio.all() if e.activo)
+    creado = _a_fecha(lote.creado_en) or inicio
+    publicado = _a_fecha(lote.fecha_publicacion)
+    venta = None
+    ventas = [_a_fecha(v.fecha_venta) for v in lote.ventas.all() if v.fecha_venta]
+    if ventas:
+        venta = min(ventas)
+
+    def acotar(valor, minimo):
+        return max(minimo, min(valor, hoy))
+
+    tramos = []
+
+    def agregar(codigo, desde, hasta, forzar=False):
+        if forzar or hasta > desde or not tramos:
+            tramos.append({"codigo": codigo, "inicio": desde, "fin": hasta})
+
+    if indice == -1:
+        agregar(CODIGO_ETAPA_OTRA, inicio, hoy)
+        return {"tramos": tramos, "publicado": None, "vendido": None, "actual_desde": inicio}
+
+    inicio_beneficio = acotar(etapas[0] if etapas else creado, inicio)
+    fin_beneficio = acotar(etapas[-1] if etapas else inicio_beneficio, inicio_beneficio)
+    fin_recoleccion = inicio_beneficio if indice >= 1 else hoy
+    agregar("RECOLECCION", inicio, fin_recoleccion)
+    cursor = fin_recoleccion
+    actual_desde = inicio
+
+    if indice >= 1:
+        actual_desde = cursor
+        fin = hoy if indice == 1 else fin_beneficio
+        agregar("BENEFICIO", cursor, fin, forzar=(indice == 1))
+        cursor = fin
+    if indice >= 2:
+        if indice in (2, 3):
+            actual_desde = cursor
+            agregar(codigo_etapa, cursor, hoy, forzar=True)
+            cursor = hoy
+        else:
+            fin_pub = acotar(publicado, cursor) if publicado else cursor
+            if fin_pub > cursor:
+                agregar("ALMACENADO", cursor, fin_pub)
+            cursor = fin_pub
+    fecha_publicacion = None
+    fecha_venta = None
+    if indice >= 4:
+        actual_desde = cursor
+        fecha_publicacion = cursor
+        fin = hoy if indice == 4 else acotar(venta, cursor) if venta else cursor
+        agregar("PUBLICADO", cursor, fin, forzar=True)
+        if indice == 5:
+            fecha_venta = fin
+            actual_desde = fin
+    return {
+        "tramos": tramos,
+        "publicado": fecha_publicacion,
+        "vendido": fecha_venta,
+        "actual_desde": actual_desde,
+    }
+
+
+def resumen_flujo_produccion(productor_id, hoy: Optional[date] = None) -> dict:
+    """
+    Datos del bloque "Trazabilidad de mi producción" de Mis Fincas: flujo por etapa,
+    línea de tiempo por finca y tarjetas por finca. Solo cuenta lo del productor
+    indicado (fincas, cosechas y lotes activos). Las posiciones de la línea de tiempo
+    se entregan ya en porcentaje para que la plantilla solo las dibuje.
+    """
+    hoy = hoy or timezone.localdate()
+    nombres = {
+        (e.codigo or "").strip().upper(): e.nombre
+        for e in EstadoLote.objects.filter(activo=True)
+    }
+    etapas = [
+        {"codigo": c, "nombre": nombres.get(c, n), "lotes": 0, "kg": Decimal("0.00")}
+        for c, n in ETAPAS_FLUJO
+    ]
+    etapa_por_codigo = {e["codigo"]: e for e in etapas}
+    etapa_otra = {"codigo": CODIGO_ETAPA_OTRA, "nombre": "Sin estado", "lotes": 0, "kg": Decimal("0.00")}
+
+    cosechas = list(
+        Cosecha.objects.filter(finca__productor_id=productor_id, finca__activo=True, activo=True)
+        .select_related("finca__municipio")
+        .order_by("fecha_cosecha", "id")
+    )
+    lotes = list(
+        Lote.objects.filter(
+            cosecha__finca__productor_id=productor_id,
+            cosecha__finca__activo=True,
+            cosecha__activo=True,
+            activo=True,
+        )
+        .select_related("cosecha__finca__municipio", "estado_lote", "proceso_beneficio")
+        .prefetch_related("etapas_beneficio", "ventas")
+        .order_by("cosecha__fecha_cosecha", "creado_en", "id")
+    )
+
+    por_finca = {}
+    for cosecha in cosechas:
+        finca = cosecha.finca
+        datos = por_finca.setdefault(finca.pk, {
+            "id": finca.pk,
+            "nombre": finca.nombre,
+            "ubicacion": ", ".join(
+                p for p in (
+                    finca.municipio.nombre if finca.municipio_id else "",
+                    finca.municipio.departamento if finca.municipio_id else "",
+                ) if p
+            ),
+            "cosechas": 0,
+            "kg_cosechados": Decimal("0.00"),
+            "kg_en_lotes": Decimal("0.00"),
+            "ultima_cosecha": None,
+            "lotes": [],
+            "por_etapa": {},
+            "procesos": [],
+        })
+        datos["cosechas"] += 1
+        datos["kg_cosechados"] += cosecha.cantidad_total
+        datos["kg_en_lotes"] += cosecha.cantidad_total - cosecha.cantidad_disponible
+        if datos["ultima_cosecha"] is None or cosecha.fecha_cosecha > datos["ultima_cosecha"]:
+            datos["ultima_cosecha"] = cosecha.fecha_cosecha
+
+    filas = []
+    for lote in lotes:
+        finca = lote.cosecha.finca
+        codigo_etapa = _codigo_etapa_lote(lote)
+        etapa = etapa_por_codigo.get(codigo_etapa, etapa_otra)
+        etapa["lotes"] += 1
+        etapa["kg"] += lote.cantidad
+        segmentos = _segmentos_lote(lote, codigo_etapa, hoy)
+        dias = (hoy - segmentos["actual_desde"]).days if codigo_etapa != "VENDIDO" else 0
+        indice = [c for c, _ in ETAPAS_FLUJO].index(codigo_etapa) if codigo_etapa != CODIGO_ETAPA_OTRA else -1
+        proceso = lote.proceso_beneficio.nombre if lote.proceso_beneficio_id else "Sin proceso"
+        fila = {
+            "codigo": lote.codigo,
+            "finca_id": finca.pk,
+            "finca": finca.nombre,
+            "kg": lote.cantidad,
+            "kg_texto": _kg_texto(lote.cantidad),
+            "proceso": proceso,
+            "proceso_clase": _clase_proceso(lote.proceso_beneficio.nombre if lote.proceso_beneficio_id else None),
+            "etapa_codigo": codigo_etapa,
+            "etapa_nombre": etapa["nombre"],
+            "desde": segmentos["actual_desde"],
+            "desde_texto": _fecha_corta(segmentos["actual_desde"]),
+            "dias_en_etapa": dias,
+            "requiere_atencion": 0 <= indice <= 3 and dias > DIAS_ALERTA_ETAPA,
+            "tramos": segmentos["tramos"],
+            "publicado": segmentos["publicado"],
+            "vendido": segmentos["vendido"],
+            "inicio": segmentos["tramos"][0]["inicio"],
+        }
+        filas.append(fila)
+        datos = por_finca.get(finca.pk)
+        if datos is not None:
+            datos["lotes"].append(fila)
+            datos["por_etapa"][codigo_etapa] = datos["por_etapa"].get(codigo_etapa, Decimal("0.00")) + lote.cantidad
+            if proceso not in [p["nombre"] for p in datos["procesos"]]:
+                datos["procesos"].append({"nombre": proceso, "clase": fila["proceso_clase"]})
+
+    # ---- flujo: de lo cosechado a lo que está en lotes, y de ahí a cada etapa ----
+    kg_cosechados = sum((c.cantidad_total for c in cosechas), Decimal("0.00"))
+    kg_en_lotes = sum((f["kg"] for f in filas), Decimal("0.00"))
+    kg_sin_lotear = max(kg_cosechados - kg_en_lotes, Decimal("0.00"))
+    lista_etapas = list(etapas) + ([etapa_otra] if etapa_otra["lotes"] else [])
+    for etapa in lista_etapas:
+        etapa["porcentaje"] = _porcentaje(etapa["kg"], kg_en_lotes)
+        etapa["kg_texto"] = _kg_texto(etapa["kg"])
+        etapa["tip"] = (
+            f"{etapa['nombre']}\n{etapa['lotes']} lote{'s' if etapa['lotes'] != 1 else ''}"
+            f" · {etapa['kg_texto']} kg\n{etapa['porcentaje']}% de lo que ya está en lotes"
+        )
+    en_lotes_pct = _porcentaje(kg_en_lotes, kg_cosechados)
+    flujo = {
+        "kg_cosechados": kg_cosechados,
+        "kg_cosechados_texto": _kg_texto(kg_cosechados),
+        "kg_en_lotes": kg_en_lotes,
+        "kg_en_lotes_texto": _kg_texto(kg_en_lotes),
+        "kg_sin_lotear": kg_sin_lotear,
+        "kg_sin_lotear_texto": _kg_texto(kg_sin_lotear),
+        "en_lotes_pct": en_lotes_pct,
+        "sin_lotear_pct": 100 - en_lotes_pct if kg_cosechados else 0,
+        "total_lotes": len(filas),
+        "etapas": lista_etapas,
+        "etapas_con_lotes": [e for e in lista_etapas if e["kg"] > 0],
+    }
+
+    # ---- línea de tiempo: eje de meses y posición (%) de cada tramo ----
+    linea = {"carriles": [], "meses": [], "cuadricula": [], "hoy_pct": 0, "hoy_texto": _fecha_corta(hoy)}
+    if filas:
+        primero = min(f["inicio"] for f in filas) - timedelta(days=12)
+        desde = date(primero.year, primero.month, 1)
+        tope = hoy + timedelta(days=21)
+        hasta = date(tope.year + (tope.month // 12), tope.month % 12 + 1, 1)
+        total_dias = max((hasta - desde).days, 1)
+
+        def pos(valor: date) -> float:
+            return round((valor - desde).days * 100 / total_dias, 3)
+
+        cursor = desde
+        while cursor < hasta:
+            siguiente = date(cursor.year + (cursor.month // 12), cursor.month % 12 + 1, 1)
+            linea["meses"].append({
+                "nombre": _MESES_LARGOS[cursor.month - 1][:3],
+                "anio": cursor.year,
+                "izquierda": pos(cursor),
+                "ancho": round(pos(siguiente) - pos(cursor), 3),
+            })
+            if cursor != desde:
+                linea["cuadricula"].append(pos(cursor))
+            cursor = siguiente
+        linea["hoy_pct"] = pos(hoy)
+        nombres_etapa = {e["codigo"]: e["nombre"] for e in lista_etapas}
+        for datos in por_finca.values():
+            filas_finca = []
+            for fila in datos["lotes"]:
+                tramos = []
+                for i, tramo in enumerate(fila["tramos"]):
+                    dias_tramo = (tramo["fin"] - tramo["inicio"]).days
+                    es_actual = tramo["fin"] == hoy and fila["etapa_codigo"] != "VENDIDO"
+                    tramos.append({
+                        "codigo": tramo["codigo"],
+                        "izquierda": pos(tramo["inicio"]),
+                        "ancho": max(round(pos(tramo["fin"]) - pos(tramo["inicio"]), 3), 0.4),
+                        "primero": i == 0,
+                        "ultimo": i == len(fila["tramos"]) - 1,
+                        "tip": (
+                            f"{nombres_etapa.get(tramo['codigo'], tramo['codigo'].title())}\n"
+                            f"{fila['codigo']} · {fila['kg_texto']} kg\n"
+                            f"{_fecha_corta(tramo['inicio'])} → "
+                            f"{'hoy' if es_actual else _fecha_corta(tramo['fin'])} "
+                            f"({dias_tramo} día{'s' if dias_tramo != 1 else ''})\n"
+                            f"Proceso: {fila['proceso']}"
+                        ),
+                    })
+                hitos = []
+                if fila["publicado"]:
+                    hitos.append({
+                        "tipo": "publicado", "izquierda": pos(fila["publicado"]),
+                        "tip": f"Publicado en el catálogo\n{fila['codigo']} · {_fecha_corta(fila['publicado'])}",
+                    })
+                if fila["vendido"]:
+                    hitos.append({
+                        "tipo": "vendido", "izquierda": pos(fila["vendido"]),
+                        "tip": f"Vendido\n{fila['codigo']} · {_fecha_corta(fila['vendido'])}",
+                    })
+                filas_finca.append({
+                    "codigo": fila["codigo"],
+                    "izquierda": pos(fila["inicio"]),
+                    "tramos": tramos,
+                    "hitos": hitos,
+                    "alerta": fila["requiere_atencion"],
+                    "alerta_izquierda": pos(hoy),
+                    "alerta_texto": f"{fila['dias_en_etapa']} d en {fila['etapa_nombre']}",
+                })
+            if filas_finca:
+                kg_finca = sum((f["kg"] for f in datos["lotes"]), Decimal("0.00"))
+                linea["carriles"].append({
+                    "finca": datos["nombre"],
+                    "resumen": (
+                        f"{len(filas_finca)} lote{'s' if len(filas_finca) != 1 else ''}"
+                        f" · {_kg_texto(kg_finca)} kg"
+                    ),
+                    "lotes": filas_finca,
+                })
+
+    # ---- tarjetas por finca ----
+    tarjetas = []
+    for datos in por_finca.values():
+        kg_c = datos["kg_cosechados"]
+        kg_l = datos["kg_en_lotes"]
+        partes = [
+            {
+                "codigo": e["codigo"], "nombre": e["nombre"], "kg": datos["por_etapa"][e["codigo"]],
+                "tip": f"{e['nombre']}\n{_kg_texto(datos['por_etapa'][e['codigo']])} kg",
+            }
+            for e in lista_etapas if datos["por_etapa"].get(e["codigo"])
+        ]
+        sin_lotear = max(kg_c - kg_l, Decimal("0.00"))
+        if sin_lotear > 0:
+            partes.append({
+                "codigo": "SINLOTEAR", "nombre": "Sin lotear", "kg": sin_lotear,
+                "tip": f"Sin lotear\n{_kg_texto(sin_lotear)} kg",
+            })
+        tarjetas.append({
+            "nombre": datos["nombre"],
+            "ubicacion": datos["ubicacion"],
+            "cosechas": datos["cosechas"],
+            "lotes": len(datos["lotes"]),
+            "kg_cosechados_texto": _kg_texto(kg_c),
+            "en_lotes_pct": _porcentaje(kg_l, kg_c),
+            "ultima_cosecha_texto": _fecha_corta(datos["ultima_cosecha"]) if datos["ultima_cosecha"] else "—",
+            "partes": [{**p, "kg": float(p["kg"])} for p in partes],
+            "procesos": datos["procesos"],
+        })
+
+    publicados = etapa_por_codigo["PUBLICADO"]
+    vendidos = etapa_por_codigo["VENDIDO"]
+    return {
+        "hoy": hoy,
+        "total_cosechas": len(cosechas),
+        "flujo": flujo,
+        "kpis": {
+            "publicados_lotes": publicados["lotes"],
+            "publicados_kg_texto": publicados["kg_texto"],
+            "vendidos_lotes": vendidos["lotes"],
+            "vendidos_kg_texto": vendidos["kg_texto"],
+            "atencion": sum(1 for f in filas if f["requiere_atencion"]),
+            "dias_alerta": DIAS_ALERTA_ETAPA,
+        },
+        "linea": linea,
+        "tarjetas": tarjetas,
+        "tabla": [
+            {
+                "codigo": f["codigo"], "finca": f["finca"], "kg_texto": f["kg_texto"],
+                "proceso": f["proceso"], "etapa": f["etapa_nombre"],
+                "desde_texto": f["desde_texto"], "dias": f["dias_en_etapa"],
+                "atencion": f["requiere_atencion"],
+            }
+            for f in filas
+        ],
+    }
