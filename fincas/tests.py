@@ -12853,7 +12853,7 @@ class CatalogoDisenoVitrinaTests(TestCase):
         self.assertNotIn("cat-foto-", html)
         css = open(finders.find("css/styles.css"), encoding="utf-8").read()
         inicio = css.index(".cat-card-media {")
-        fin = css.index(".cat-ilustrativa")
+        fin = css.index(".cat-proceso-anaerobico")
         bloque = css[inicio:fin]
         for foto in ("card-finca", "card-catalogo", "card-trazabilidad", "hero-coffee"):
             self.assertNotIn(foto, bloque)
@@ -12892,8 +12892,8 @@ class CatalogoImagenPorProcesoTests(CatalogoDisenoVitrinaTests):
         html = self.client.get(self.url).content.decode("utf-8")
         self.assertIn("cat-proceso-generico", html)
 
-    def test_tarjeta_indica_que_la_imagen_es_ilustrativa(self):
-        self.assertContains(self.client.get(self.url), "Imagen ilustrativa")
+    def test_tarjeta_no_muestra_etiqueta_de_imagen_ilustrativa(self):
+        self.assertNotContains(self.client.get(self.url), "Imagen ilustrativa")
 
     def test_imagenes_por_proceso_existen_en_estaticos(self):
         from django.contrib.staticfiles import finders
