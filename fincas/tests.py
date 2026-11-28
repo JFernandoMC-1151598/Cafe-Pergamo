@@ -12821,7 +12821,7 @@ class CatalogoDisenoVitrinaTests(TestCase):
     def test_tarjeta_muestra_datos_del_lote_con_foto_decorativa(self):
         html = self.client.get(self.url).content.decode("utf-8")
         self.assertIn("cat-card", html)
-        self.assertIn("cat-foto-1", html)
+        self.assertIn("cat-proceso-honey", html)
         self.assertIn("Lote LOTE-VITRINA-1", html)
         self.assertIn("Finca Vitrina", html)
         self.assertIn("Caturra Vitrina", html)
@@ -12847,10 +12847,16 @@ class CatalogoDisenoVitrinaTests(TestCase):
         ):
             self.assertIn(ident, html)
 
-    def test_recursos_de_las_fotos_existen(self):
+    def test_tarjetas_no_reutilizan_fotos_del_resto_del_sitio(self):
         from django.contrib.staticfiles import finders
-        for ruta in ("img/card-finca.jpg", "img/card-catalogo.jpg", "img/card-trazabilidad.jpg", "img/hero-coffee.jpg"):
-            self.assertIsNotNone(finders.find(ruta), ruta)
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertNotIn("cat-foto-", html)
+        css = open(finders.find("css/styles.css"), encoding="utf-8").read()
+        inicio = css.index(".cat-card-media {")
+        fin = css.index(".cat-ilustrativa")
+        bloque = css[inicio:fin]
+        for foto in ("card-finca", "card-catalogo", "card-trazabilidad", "hero-coffee"):
+            self.assertNotIn(foto, bloque)
 
 
 class CatalogoImagenPorProcesoTests(CatalogoDisenoVitrinaTests):
@@ -12881,16 +12887,15 @@ class CatalogoImagenPorProcesoTests(CatalogoDisenoVitrinaTests):
                 self._proceso(nombre)
                 self.assertContains(self.client.get(self.url), clase)
 
-    def test_proceso_desconocido_conserva_la_foto_generica(self):
+    def test_proceso_desconocido_usa_la_imagen_generica(self):
         self._proceso("Descafeinado")
         html = self.client.get(self.url).content.decode("utf-8")
-        self.assertIn("cat-foto-1", html)
-        self.assertNotIn("cat-proceso-", html)
+        self.assertIn("cat-proceso-generico", html)
 
     def test_tarjeta_indica_que_la_imagen_es_ilustrativa(self):
         self.assertContains(self.client.get(self.url), "Imagen ilustrativa")
 
     def test_imagenes_por_proceso_existen_en_estaticos(self):
         from django.contrib.staticfiles import finders
-        for nombre in ("lavado", "honey", "natural", "anaerobico"):
+        for nombre in ("lavado", "honey", "natural", "anaerobico", "generico"):
             self.assertIsNotNone(finders.find("img/procesos/%s.jpg" % nombre), nombre)

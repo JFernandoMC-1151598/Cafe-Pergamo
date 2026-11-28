@@ -1668,12 +1668,10 @@ main {
     background: linear-gradient(180deg, rgba(27, 16, 10, 0.55) 0%, rgba(27, 16, 10, 0.05) 55%, rgba(27, 16, 10, 0.4) 100%);
 }
 
-.cat-foto-1 { background-image: url('../img/card-finca.jpg'); }
-.cat-foto-2 { background-image: url('../img/card-catalogo.jpg'); }
-.cat-foto-3 { background-image: url('../img/card-trazabilidad.jpg'); }
-.cat-foto-4 { background-image: url('../img/hero-coffee.jpg'); }
+.cat-card-media { background-image: url('../img/procesos/generico.jpg'); }
 
-/* Imagen según el proceso de beneficio del lote (sustituir por arte propio) */
+/* Imagen según el proceso de beneficio del lote (reemplazar por arte propio, mismo nombre) */
+.cat-proceso-generico { background-image: url('../img/procesos/generico.jpg'); }
 .cat-proceso-lavado { background-image: url('../img/procesos/lavado.jpg'); }
 .cat-proceso-honey { background-image: url('../img/procesos/honey.jpg'); }
 .cat-proceso-natural { background-image: url('../img/procesos/natural.jpg'); }

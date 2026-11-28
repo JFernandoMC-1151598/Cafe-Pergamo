@@ -210,7 +210,7 @@
             <article class="cat-card">
                 <!-- Imagen decorativa con código del lote y puntaje de calidad -->
                 {% with proceso_foto=lote.proceso_beneficio.nombre|foto_proceso %}
-                <div class="cat-card-media cat-foto-{% cycle '1' '2' '3' '4' %}{% if proceso_foto != 'generico' %} cat-proceso-{{ proceso_foto }}{% endif %}">
+                <div class="cat-card-media cat-proceso-{{ proceso_foto }}">
                     <span class="cat-chip-codigo">Lote {{ lote.codigo }}</span>
                     {% if lote.caracteristicas_calidad and lote.caracteristicas_calidad.puntaje_taza %}
                     <span class="cat-chip-sca">
