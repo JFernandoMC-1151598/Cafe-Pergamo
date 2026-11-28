@@ -12785,3 +12785,69 @@ class PanelProductorMisFincasTests(FixtureEstadosLoteBase):
         self.assertContains(panel, "Universidad Francisco de Paula Santander")
         login = Client().get(reverse("login"))
         self.assertContains(login, "img/logo-ufps.png")
+
+
+class CatalogoDisenoVitrinaTests(TestCase):
+    """Rediseño visual del catálogo: hero, filtros flotantes y tarjetas de lote."""
+
+    def setUp(self):
+        self.client = Client()
+        self.url = reverse("catalogo")
+        self.productor_id = uuid.uuid4()
+        mun = Municipio.objects.filter(departamento="Norte de Santander").first() or Municipio.objects.create(
+            codigo="MUN_DIS_01", nombre="Cúcuta", departamento="Norte de Santander", activo=True
+        )
+        finca = Finca.objects.create(
+            nombre="Finca Vitrina", productor_id=self.productor_id, municipio=mun, vereda="La Ingeniera", activo=True
+        )
+        variedad = VariedadCafe.objects.create(nombre="Caturra Vitrina", especie=VariedadCafe.Especie.ARABICA, activo=True)
+        proceso = ProcesoBeneficio.objects.create(codigo="PROC_VIT_01", nombre="Honey Vitrina", orden=1, activo=True)
+        estado = EstadoLote.objects.get_or_create(codigo="PUBLICADO", defaults={"nombre": "Publicado", "activo": True})[0]
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=variedad, fecha_cosecha="2026-09-01",
+            cantidad_total=Decimal("600.00"), cantidad_disponible=Decimal("300.00"), activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-VITRINA-1", cosecha=cosecha, cantidad=Decimal("300.00"), proceso_beneficio=proceso,
+            estado_lote=estado, publicado_en_catalogo=True, precio_referencial=Decimal("25000.00"), activo=True,
+        )
+
+    def test_muestra_hero_con_resumen_del_catalogo(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertIn("cat-hero", html)
+        self.assertIn("1</strong> lote en el catálogo", html)
+        self.assertIn("Trazabilidad verificada", html)
+
+    def test_tarjeta_muestra_datos_del_lote_con_foto_decorativa(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertIn("cat-card", html)
+        self.assertIn("cat-foto-1", html)
+        self.assertIn("Lote LOTE-VITRINA-1", html)
+        self.assertIn("Finca Vitrina", html)
+        self.assertIn("Caturra Vitrina", html)
+        self.assertIn("Honey Vitrina", html)
+        self.assertIn("300.00 kg", html)
+        self.assertIn("$25000.00", html)
+
+    def test_lote_sin_precio_muestra_a_convenir(self):
+        Lote.objects.filter(pk=self.lote.pk).update(precio_referencial=None)
+        self.assertContains(self.client.get(self.url), "A convenir")
+
+    def test_ya_no_usa_estilos_azules_por_defecto_de_bootstrap(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertNotIn("bg-primary", html)
+        self.assertNotIn("btn-primary", html)
+        self.assertNotIn("#4f46e5", html)
+
+    def test_conserva_controles_del_formulario_de_filtros(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        for ident in (
+            "form-filtros-catalogo", "btn-aplicar-filtros", "id_filtro_municipio",
+            "id_filtro_variedad", "id_filtro_proceso", "id_filtro_puntaje_min", "id_filtro_q",
+        ):
+            self.assertIn(ident, html)
+
+    def test_recursos_de_las_fotos_existen(self):
+        from django.contrib.staticfiles import finders
+        for ruta in ("img/card-finca.jpg", "img/card-catalogo.jpg", "img/card-trazabilidad.jpg", "img/hero-coffee.jpg"):
+            self.assertIsNotNone(finders.find(ruta), ruta)
