@@ -32,7 +32,7 @@
     <!-- ==========================================================================
          Sección A: Encabezado Adaptativo (Navbar Global)
          ========================================================================== -->
-    <nav class="navbar navbar-expand-xl navbar-pergamo sticky-top">
+    <nav class="navbar {% if rol_actual|tiene_permiso:"usuarios.administrar" %}navbar-expand-xxl navbar-denso{% else %}navbar-expand-xl{% endif %} navbar-pergamo sticky-top">
         <div class="container">
             <!-- Marca e Identidad Institucional -->
             <a class="navbar-brand" href="{% url 'home' %}">

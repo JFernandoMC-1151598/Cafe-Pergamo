@@ -2594,7 +2594,7 @@ class TestScrum111PantallaAdminMunicipios(TestCase):
     def test_admin_municipios_con_permiso_consultar_muestra_catalogo_sin_acciones(self, _mock_perm, _mock_tag):
         """Usuario con permiso de consulta puede ver la pantalla en modo solo lectura."""
         _mock_tag.return_value = False  # Para rbac_tags en el template
-        request = self._crear_request(self.url_admin, authenticated=True, role="PRODUCTOR")
+        request = self._crear_request(self.url_admin, authenticated=True, role="COMPRADOR")
         from fincas.views import admin_municipios_view
         response = admin_municipios_view(request)
         self.assertEqual(response.status_code, 200)
@@ -13095,3 +13095,84 @@ class FlujoProduccionTests(FixtureEstadosLoteBase):
         html = self.client.get(reverse("mis_fincas")).content.decode()
         self.assertNotRegex(html, r"style=\"left: \d+,\d+%")
         self.assertNotRegex(html, r"flex: \d+,\d+ 1 0")
+
+
+@patch("usuarios.templatetags.rbac_tags.usuario_tiene_permiso", return_value=False)
+@patch("usuarios.permissions.usuario_tiene_permiso", return_value=True)
+class MunicipiosDelProductorTests(TestCase):
+    """El productor solo ve los municipios donde tiene fincas; el administrador ve todo el catálogo."""
+
+    def setUp(self):
+        Municipio.objects.all().delete()
+        self.factory = RequestFactory()
+        self.url = reverse("admin_municipios")
+        self.cucuta = Municipio.objects.create(codigo="54001", nombre="Cúcuta", departamento="Norte de Santander", activo=True)
+        self.pamplona = Municipio.objects.create(codigo="54518", nombre="Pamplona", departamento="Norte de Santander", activo=True)
+        self.tibu = Municipio.objects.create(codigo="54810", nombre="Tibú", departamento="Norte de Santander", activo=False)
+        self.bucaramanga = Municipio.objects.create(codigo="68001", nombre="Bucaramanga", departamento="Santander", activo=True)
+        self.productor_id = uuid.uuid4()
+        self.otro_id = uuid.uuid4()
+        Finca.objects.create(nombre="Mi Finca Uno", municipio=self.cucuta, productor_id=self.productor_id, activo=True)
+        Finca.objects.create(nombre="Mi Finca Dos", municipio=self.cucuta, productor_id=self.productor_id, activo=True)
+        Finca.objects.create(nombre="Mi Finca Tibú", municipio=self.tibu, productor_id=self.productor_id, activo=True)
+        Finca.objects.create(nombre="Finca Ajena Cúcuta", municipio=self.cucuta, productor_id=self.otro_id, activo=True)
+        Finca.objects.create(nombre="Finca Ajena Pamplona", municipio=self.pamplona, productor_id=self.otro_id, activo=True)
+        Finca.objects.create(nombre="Mi Finca Cerrada", municipio=self.bucaramanga, productor_id=self.productor_id, activo=False)
+
+    def _get(self, rol="PRODUCTOR", usuario_id=None, query=""):
+        request = self.factory.get(self.url + query)
+        request.user = type("U", (), {"is_authenticated": True, "username": "x", "first_name": "X"})()
+        sesion = {"rol": rol}
+        if usuario_id:
+            sesion["usuario_id"] = str(usuario_id)
+        request.session = sesion
+        request._messages = FallbackStorage(request)
+        from fincas.views import admin_municipios_view
+        return admin_municipios_view(request)
+
+    def test_productor_solo_ve_los_municipios_donde_tiene_fincas(self, _perm, _tag):
+        respuesta = self._get(usuario_id=self.productor_id)
+        self.assertEqual(respuesta.status_code, 200)
+        contenido = respuesta.content.decode()
+        self.assertIn("54001", contenido)
+        self.assertIn("54810", contenido)
+        self.assertNotIn("54518", contenido)
+        self.assertNotIn("68001", contenido)
+
+    def test_productor_cuenta_solo_sus_fincas(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id).content.decode()
+        self.assertIn("2 finca(s) registrada(s)", contenido)
+        self.assertNotIn("3 finca(s) registrada(s)", contenido)
+
+    def test_metricas_del_productor_son_propias(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id).content.decode()
+        self.assertIn("Mis municipios", contenido)
+        self.assertIn("Mis fincas", contenido)
+        self.assertNotIn("Total Municipios", contenido)
+
+    def test_productor_solo_ve_sus_departamentos_en_el_filtro(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id).content.decode()
+        self.assertIn('<option value="Norte de Santander"', contenido)
+        self.assertNotIn('<option value="Santander"', contenido)
+
+    def test_productor_sin_fincas_ve_un_estado_vacio_amable(self, _perm, _tag):
+        contenido = self._get(usuario_id=uuid.uuid4()).content.decode()
+        self.assertIn("Aún no tienes fincas registradas", contenido)
+        self.assertNotIn("54001", contenido)
+
+    def test_productor_sin_sesion_de_usuario_no_ve_municipios(self, _perm, _tag):
+        contenido = self._get().content.decode()
+        for codigo in ("54001", "54518", "54810", "68001"):
+            self.assertNotIn(codigo, contenido)
+
+    def test_filtros_del_productor_no_amplian_su_alcance(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id, query="?q=Pamplona").content.decode()
+        self.assertNotIn("54518", contenido)
+        contenido = self._get(usuario_id=self.productor_id, query="?departamento=Santander").content.decode()
+        self.assertNotIn("Bucaramanga", contenido)
+
+    def test_administrador_sigue_viendo_todo_el_catalogo(self, _perm, _tag):
+        contenido = self._get(rol="ADMINISTRADOR", usuario_id=uuid.uuid4()).content.decode()
+        for nombre in ("Cúcuta", "Pamplona", "Tibú", "Bucaramanga"):
+            self.assertIn(nombre, contenido)
+        self.assertIn("Total Municipios", contenido)
