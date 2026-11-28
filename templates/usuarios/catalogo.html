@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% load static %}
 {% load rbac_tags %}
+{% load catalogo_tags %}
 
 {% block title %}Catálogo Comercial de Café — Café Pérgamo{% endblock %}
 
@@ -208,14 +209,17 @@
         <div class="col-md-6 col-xl-4">
             <article class="cat-card">
                 <!-- Imagen decorativa con código del lote y puntaje de calidad -->
-                <div class="cat-card-media cat-foto-{% cycle '1' '2' '3' '4' %}">
+                {% with proceso_foto=lote.proceso_beneficio.nombre|foto_proceso %}
+                <div class="cat-card-media cat-foto-{% cycle '1' '2' '3' '4' %}{% if proceso_foto != 'generico' %} cat-proceso-{{ proceso_foto }}{% endif %}">
                     <span class="cat-chip-codigo">Lote {{ lote.codigo }}</span>
                     {% if lote.caracteristicas_calidad and lote.caracteristicas_calidad.puntaje_taza %}
                     <span class="cat-chip-sca">
                         <i class="bi bi-star-fill me-1"></i>{{ lote.caracteristicas_calidad.puntaje_taza }} SCA
                     </span>
                     {% endif %}
+                    <span class="cat-ilustrativa">Imagen ilustrativa</span>
                 </div>
+                {% endwith %}
 
                 <div class="cat-card-body">
                     <!-- Finca y Municipio -->

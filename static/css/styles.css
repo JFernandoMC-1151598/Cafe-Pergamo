@@ -1673,6 +1673,24 @@ main {
 .cat-foto-3 { background-image: url('../img/card-trazabilidad.jpg'); }
 .cat-foto-4 { background-image: url('../img/hero-coffee.jpg'); }
 
+/* Imagen según el proceso de beneficio del lote (sustituir por arte propio) */
+.cat-proceso-lavado { background-image: url('../img/procesos/lavado.jpg'); }
+.cat-proceso-honey { background-image: url('../img/procesos/honey.jpg'); }
+.cat-proceso-natural { background-image: url('../img/procesos/natural.jpg'); }
+.cat-proceso-anaerobico { background-image: url('../img/procesos/anaerobico.jpg'); }
+
+.cat-ilustrativa {
+    position: absolute;
+    left: 0.9rem;
+    bottom: 0.65rem;
+    z-index: 1;
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: rgba(255, 255, 255, 0.85);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
 .cat-chip-codigo,
 .cat-chip-sca {
     position: relative;
