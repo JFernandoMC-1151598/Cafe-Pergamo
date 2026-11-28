@@ -1528,6 +1528,43 @@ def resumen_trazabilidad_productor(productor_id) -> dict:
     }
 
 
+def resumen_panel_productor(productor_id, trazabilidad=None) -> dict:
+    """
+    Indicadores del encabezado del panel "Mis Fincas": fincas (con y sin GPS),
+    lotes publicados en el catálogo, interesados nuevos y kilos cosechados que
+    todavía no se reparten en lotes.
+
+    Solo cuenta lo del productor indicado. `trazabilidad` es el resultado de
+    `resumen_trazabilidad_productor`; si ya se calculó, se reutiliza para no
+    repetir las consultas.
+    """
+    if trazabilidad is None:
+        trazabilidad = resumen_trazabilidad_productor(productor_id)
+
+    fincas = list(Finca.objects.filter(productor_id=productor_id, activo=True))
+    con_gps = sum(1 for finca in fincas if finca.tiene_georreferenciacion)
+    lotes_publicados = Lote.objects.filter(
+        cosecha__finca__productor_id=productor_id,
+        cosecha__finca__activo=True,
+        cosecha__activo=True,
+        activo=True,
+        publicado_en_catalogo=True,
+    ).count()
+    interesados_nuevos = listar_manifestaciones_interes_productor(
+        productor_id=productor_id, solo_no_vistas=True
+    ).count()
+    kg_sin_lotes = max(trazabilidad["kg_total"] - trazabilidad["kg_en_lotes"], 0.0)
+
+    return {
+        "total_fincas": len(fincas),
+        "fincas_con_gps": con_gps,
+        "fincas_sin_gps": len(fincas) - con_gps,
+        "lotes_publicados": lotes_publicados,
+        "interesados_nuevos": interesados_nuevos,
+        "kg_sin_lotes": round(kg_sin_lotes, 2),
+    }
+
+
 # ==============================================================================
 # ETAPAS DE BENEFICIO DEL LOTE (HU-14 / SCRUM-18)
 # ==============================================================================

@@ -105,6 +105,7 @@ from .services import (
     registrar_etapa_beneficio,
     registrar_venta_lote,
     obtener_venta_lote,
+    resumen_panel_productor,
     resumen_trazabilidad_productor,
     cambiar_estado_lote,
     lote_esta_en_beneficio,
@@ -733,6 +734,7 @@ def mis_fincas_view(request):
     fincas = (
         Finca.objects.filter(productor_id=productor_id, activo=True)
         .select_related("municipio")
+        .annotate(num_cosechas=Count("cosechas", filter=Q(cosechas__activo=True)))
         .order_by("-creado_en")
     )
 
@@ -751,13 +753,16 @@ def mis_fincas_view(request):
         if finca.tiene_georreferenciacion
     ]
 
+    trazabilidad = resumen_trazabilidad_productor(productor_id)
+
     return render(
         request,
         "fincas/mis_fincas.html",
         {
             "fincas": fincas,
             "fincas_geo": fincas_geo,
-            "trazabilidad": resumen_trazabilidad_productor(productor_id),
+            "trazabilidad": trazabilidad,
+            "panel": resumen_panel_productor(productor_id, trazabilidad),
         },
     )
 

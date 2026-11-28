@@ -88,6 +88,7 @@ from fincas.services import (
     publicar_lote_en_catalogo,
     registrar_etapa_beneficio,
     registrar_venta_lote,
+    resumen_panel_productor,
     obtener_venta_lote,
     listar_ventas_productor,
     listar_compras_comprador,
@@ -12677,3 +12678,110 @@ class VentaNegociacionHU24ST1Tests(_EntornoAvanceNegociacion, TestCase):
         resp = self._post_venta({"negociacion_id": self.negociacion.pk})
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(VentaLote.objects.count(), 1)
+
+
+# ==============================================================================
+# Mejora del frontend: panel "Mis Fincas" (KPIs y pendientes) y logo UFPS
+# ==============================================================================
+
+class PanelProductorMisFincasTests(FixtureEstadosLoteBase):
+    """Indicadores del panel del productor, tarjetas de fincas y logo institucional."""
+
+    def _finca_con_gps(self, nombre="Finca Con GPS", productor_id=None):
+        return Finca.objects.create(
+            nombre=nombre,
+            productor_id=productor_id or self.productor_id,
+            municipio=Municipio.objects.filter(nombre="Toledo").first(),
+            latitud=Decimal("7.30000000"),
+            longitud=Decimal("-72.20000000"),
+            activo=True,
+        )
+
+    # ------------------------------ servicio ------------------------------
+    def test_resumen_cuenta_fincas_con_y_sin_gps(self):
+        self._finca_con_gps()
+        resumen = resumen_panel_productor(self.productor_id)
+        self.assertEqual(resumen["total_fincas"], 2)
+        self.assertEqual(resumen["fincas_con_gps"], 1)
+        self.assertEqual(resumen["fincas_sin_gps"], 1)
+
+    def test_resumen_cuenta_lotes_publicados_y_kg_por_repartir(self):
+        publicado = self._lote("LOTEPAN01", self.recoleccion)
+        self._lote("LOTEPAN02", self.recoleccion)
+        Lote.objects.filter(pk=publicado.pk).update(publicado_en_catalogo=True)
+        resumen = resumen_panel_productor(self.productor_id)
+        self.assertEqual(resumen["lotes_publicados"], 1)
+        self.assertEqual(resumen["kg_sin_lotes"], 800.0)
+
+    def test_resumen_cuenta_solo_interesados_nuevos_propios(self):
+        propio = self._lote("LOTEPAN03", self.recoleccion)
+        ajeno_finca = self._finca_con_gps("Finca Vecina", productor_id=uuid.uuid4())
+        ajena_cosecha = Cosecha.objects.create(
+            finca=ajeno_finca, variedad=self.cosecha.variedad, fecha_cosecha=date(2026, 9, 1),
+            cantidad_total=Decimal("500.00"), cantidad_disponible=Decimal("400.00"), activo=True,
+        )
+        ajeno = Lote.objects.create(codigo="LOTEPAN04", cosecha=ajena_cosecha, cantidad=Decimal("100.00"))
+        nueva = ManifestacionInteres.objects.create(lote=propio, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("40.00"))
+        vista = ManifestacionInteres.objects.create(lote=propio, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("20.00"))
+        ManifestacionInteres.objects.create(lote=ajeno, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("30.00"))
+        ManifestacionInteres.objects.filter(pk=vista.pk).update(vista_por_productor=True)
+
+        resumen = resumen_panel_productor(self.productor_id)
+        self.assertEqual(resumen["interesados_nuevos"], 1)
+        self.assertEqual(ManifestacionInteres.objects.filter(pk=nueva.pk, vista_por_productor=False).count(), 1)
+
+    def test_resumen_sin_datos_devuelve_ceros(self):
+        resumen = resumen_panel_productor(uuid.uuid4())
+        self.assertEqual(resumen, {
+            "total_fincas": 0, "fincas_con_gps": 0, "fincas_sin_gps": 0,
+            "lotes_publicados": 0, "interesados_nuevos": 0, "kg_sin_lotes": 0.0,
+        })
+
+    # -------------------------------- vista --------------------------------
+    def test_la_vista_muestra_los_indicadores_y_pendientes(self):
+        lote = self._lote("LOTEPAN05", self.recoleccion)
+        ManifestacionInteres.objects.create(lote=lote, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("40.00"))
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["panel"]["interesados_nuevos"], 1)
+        self.assertContains(resp, "Requiere tu atención")
+        self.assertContains(resp, "Interesados nuevos")
+        self.assertContains(resp, reverse("mis_manifestaciones_interes"))
+        self.assertContains(resp, "Tus predios")
+
+    def test_sin_pendientes_el_panel_indica_que_todo_esta_al_dia(self):
+        Finca.objects.update(latitud=Decimal("7.30000000"), longitud=Decimal("-72.20000000"))
+        Cosecha.objects.update(cantidad_disponible=Decimal("0.00"))
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertContains(resp, "Todo al día")
+
+    def test_con_pendientes_no_dice_que_todo_esta_al_dia(self):
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertNotContains(resp, "Todo al día")
+        self.assertContains(resp, "sin repartir en lotes")
+        self.assertContains(resp, "sin georreferenciación")
+
+    def test_la_tarjeta_de_finca_muestra_su_numero_de_cosechas(self):
+        resp = self.client.get(reverse("mis_fincas"))
+        finca = resp.context["fincas"][0]
+        self.assertEqual(finca.num_cosechas, 1)
+        self.assertContains(resp, "1 cosecha")
+
+    def test_el_estado_vacio_se_mantiene_sin_fincas(self):
+        Cosecha.objects.all().delete()
+        Finca.objects.all().delete()
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertContains(resp, "Todavía no tienes fincas registradas")
+        self.assertNotContains(resp, "Requiere tu atención")
+
+    # ---------------------------------- logo ----------------------------------
+    def test_el_logo_ufps_esta_disponible_como_archivo_estatico(self):
+        from django.contrib.staticfiles import finders
+        self.assertIsNotNone(finders.find("img/logo-ufps.png"))
+
+    def test_el_logo_ufps_aparece_en_el_panel_y_en_el_inicio_de_sesion(self):
+        panel = self.client.get(reverse("mis_fincas"))
+        self.assertContains(panel, "img/logo-ufps.png")
+        self.assertContains(panel, "Universidad Francisco de Paula Santander")
+        login = Client().get(reverse("login"))
+        self.assertContains(login, "img/logo-ufps.png")

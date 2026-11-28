@@ -562,3 +562,391 @@ main {
 }
 
 
+
+/* ==========================================================================
+   Logo institucional UFPS (navbar, pie de página e inicio de sesión)
+   ========================================================================== */
+.navbar-ufps {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 0.25rem;
+    margin-right: 0.5rem;
+    padding-left: 1rem;
+    border-left: 1px solid var(--pergamo-border);
+}
+
+.navbar-ufps img {
+    height: 40px;
+    width: auto;
+    display: block;
+}
+
+/* Con el menú colapsado (hamburguesa) el logo se queda junto a la marca. */
+@media (max-width: 1199.98px) {
+    .navbar-ufps {
+        margin-right: auto;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .navbar-ufps {
+        margin-right: auto;
+        padding-left: 0.75rem;
+    }
+
+    .navbar-ufps img {
+        height: 32px;
+    }
+}
+
+.footer-ufps {
+    display: inline-flex;
+    background-color: #FFFFFF;
+    border-radius: 0.75rem;
+    padding: 0.5rem 0.9rem;
+}
+
+.footer-ufps img {
+    height: 64px;
+    width: auto;
+    display: block;
+}
+
+.auth-header .auth-ufps {
+    display: inline-flex;
+    background-color: #FFFFFF;
+    border-radius: 0.75rem;
+    padding: 0.4rem 0.8rem;
+    margin-top: 1.1rem;
+}
+
+.auth-header .auth-ufps img {
+    height: 56px;
+    width: auto;
+    display: block;
+}
+
+/* ==========================================================================
+   Panel del productor ("Mis Fincas"): encabezado, KPIs, tarjetas y listado
+   Estilo claro y cafetero (tokens --pergamo-*), pensado para leerse bien al
+   aire libre y en pantallas pequeñas.
+   ========================================================================== */
+.panel-productor {
+    background: linear-gradient(180deg, #F8F4EE 0%, #FBF9F6 320px, #FFFFFF 100%);
+    flex: 1 0 auto;
+}
+
+.panel-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding: 1.75rem 2rem;
+    border-radius: 1.25rem;
+    color: #FFFFFF;
+    background:
+        radial-gradient(circle at 92% 12%, rgba(226, 177, 118, 0.28) 0, rgba(226, 177, 118, 0) 38%),
+        linear-gradient(135deg, var(--pergamo-primary) 0%, #5D3835 100%);
+    box-shadow: 0 10px 28px rgba(74, 44, 42, 0.22);
+}
+
+.panel-hero-etiqueta {
+    display: inline-block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #F1CAA3;
+}
+
+.panel-hero-titulo {
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    margin: 0.15rem 0 0.25rem;
+    color: #FFFFFF;
+}
+
+.panel-hero-subtitulo {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.panel-hero-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
+.btn-panel-primario,
+.btn-panel-secundario {
+    border-radius: 50rem;
+    font-weight: 600;
+    padding: 0.5rem 1.15rem;
+    transition: all 0.2s ease;
+}
+
+.btn-panel-primario {
+    background-color: #E2B176;
+    border: 1px solid #E2B176;
+    color: var(--pergamo-primary);
+}
+
+.btn-panel-primario:hover {
+    background-color: #F1CAA3;
+    border-color: #F1CAA3;
+    color: var(--pergamo-primary);
+    transform: translateY(-1px);
+}
+
+.btn-panel-secundario {
+    background-color: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #FFFFFF;
+}
+
+.btn-panel-secundario:hover {
+    background-color: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.6);
+    color: #FFFFFF;
+    transform: translateY(-1px);
+}
+
+/* KPIs */
+.panel-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 1rem;
+}
+
+.panel-kpi {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1.1rem 1.25rem;
+    background-color: var(--pergamo-surface);
+    border: 1px solid var(--pergamo-border);
+    border-radius: 1rem;
+    box-shadow: 0 2px 10px rgba(74, 44, 42, 0.05);
+    color: inherit;
+    text-decoration: none;
+}
+
+.panel-kpi-enlace {
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.panel-kpi-enlace:hover {
+    color: inherit;
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgba(74, 44, 42, 0.12);
+}
+
+.panel-kpi-alerta {
+    border-color: #E2B176;
+    background-color: #FFF9F1;
+}
+
+.panel-kpi-icono,
+.panel-pendiente-icono {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 0.9rem;
+    font-size: 1.35rem;
+}
+
+.panel-pendiente-icono {
+    width: 2.4rem;
+    height: 2.4rem;
+    font-size: 1.1rem;
+    border-radius: 0.7rem;
+}
+
+.panel-kpi-cafe { background-color: #F1E6E4; color: var(--pergamo-primary); }
+.panel-kpi-verde { background-color: #E3F0E1; color: var(--pergamo-secondary); }
+.panel-kpi-dorado { background-color: #F8EBD7; color: #8A5A1E; }
+
+.panel-kpi-valor {
+    font-size: 1.7rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--pergamo-text-dark);
+}
+
+.panel-kpi-valor small {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--pergamo-text-muted);
+}
+
+.panel-kpi-etiqueta {
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--pergamo-primary);
+}
+
+.panel-kpi-detalle {
+    font-size: 0.78rem;
+    color: var(--pergamo-text-muted);
+}
+
+/* Tarjetas de sección */
+.panel-tarjeta {
+    background-color: var(--pergamo-surface);
+    border: 1px solid var(--pergamo-border);
+    border-radius: 1.1rem;
+    padding: 1.5rem;
+    box-shadow: 0 2px 12px rgba(74, 44, 42, 0.05);
+}
+
+.panel-tarjeta-titulo {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 1rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--pergamo-primary);
+}
+
+.panel-tarjeta-titulo i {
+    color: var(--pergamo-secondary);
+}
+
+.panel-mapa {
+    border: 1px solid var(--pergamo-border);
+    border-radius: 0.85rem;
+    overflow: hidden;
+    background-color: #EEF2EF;
+}
+
+.panel-grafico-titulo {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--pergamo-text-dark);
+    margin-bottom: 0.5rem;
+}
+
+.panel-seccion-titulo {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--pergamo-primary);
+    margin: 0.5rem 0 1rem;
+}
+
+/* Pendientes */
+.panel-pendientes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.panel-pendientes li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.8rem;
+    padding: 0.85rem 0.95rem;
+    background-color: var(--pergamo-bg-light);
+    border: 1px solid var(--pergamo-border);
+    border-radius: 0.85rem;
+    font-size: 0.9rem;
+    line-height: 1.4;
+}
+
+.panel-pendientes li div > a {
+    display: block;
+    margin-top: 0.2rem;
+    font-weight: 600;
+    color: var(--pergamo-secondary);
+    text-decoration: none;
+}
+
+.panel-pendientes li div > a:hover {
+    text-decoration: underline;
+}
+
+/* Tarjeta de finca */
+.panel-finca {
+    background-color: var(--pergamo-surface);
+    border: 1px solid var(--pergamo-border);
+    border-radius: 1.1rem;
+    padding: 1.35rem 1.5rem;
+    box-shadow: 0 2px 10px rgba(74, 44, 42, 0.05);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.panel-finca:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 22px rgba(74, 44, 42, 0.1);
+}
+
+.panel-finca-nombre {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--pergamo-primary);
+}
+
+.panel-finca-dato {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin: 0 0 0.45rem;
+    font-size: 0.88rem;
+    color: var(--pergamo-text-muted);
+}
+
+.panel-finca-dato i {
+    color: var(--pergamo-accent);
+}
+
+.panel-chip {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding: 0.25rem 0.65rem;
+    border-radius: 50rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.panel-chip-ok {
+    background-color: #E3F0E1;
+    color: var(--pergamo-secondary);
+    border: 1px solid #C5DEC1;
+}
+
+.panel-chip-neutro {
+    background-color: #F1F1F1;
+    color: #6C757D;
+    border: 1px solid #DEDEDE;
+}
+
+@media (max-width: 576px) {
+    .panel-kpi {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.6rem;
+        padding: 1rem;
+    }
+
+    .panel-hero {
+        padding: 1.4rem 1.25rem;
+    }
+
+    .panel-hero-titulo {
+        font-size: 1.6rem;
+    }
+
+    .panel-hero-acciones .btn {
+        flex: 1 1 calc(50% - 0.6rem);
+    }
+}

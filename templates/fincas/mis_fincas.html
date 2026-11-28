@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% load static %}
+{% load rbac_tags %}
 
 {% block title %}Mis Fincas — Café Pérgamo{% endblock %}
 
@@ -15,31 +16,8 @@
 {% block messages %}{% endblock %}
 
 {% block content %}
-<div class="container py-5">
-    <!-- Encabezado -->
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
-        <div>
-            <h1 class="h3 fw-bold text-dark mb-1">Mis Fincas</h1>
-            <p class="text-muted mb-0">Predios cafeteros registrados a tu nombre en Café Pérgamo.</p>
-        </div>
-        <div class="d-flex flex-wrap gap-2">
-            <a href="{% url 'finca_registro' %}" class="btn btn-primary bg-primary px-4 fw-semibold">
-                <i class="bi bi-plus-circle me-1"></i> Registrar Finca
-            </a>
-            <a href="{% url 'cosecha_registro' %}" class="btn btn-outline-pergamo px-4 fw-semibold">
-                <i class="bi bi-flower3 me-1"></i> Registrar Cosecha
-            </a>
-            <a href="{% url 'lote_registro' %}" class="btn btn-outline-pergamo px-4 fw-semibold">
-                <i class="bi bi-box-seam me-1"></i> Registrar Lote
-            </a>
-            <!-- Pedido directamente por el productor al revisar HU-13 en local: poder
-                 consultar los lotes ya registrados, sin esperar a HU-14 (etapas de
-                 beneficio). Ver fincas/views.py::mis_lotes_view. -->
-            <a href="{% url 'mis_lotes' %}" class="btn btn-outline-secondary px-4 fw-semibold">
-                <i class="bi bi-list-check me-1"></i> Mis Lotes
-            </a>
-        </div>
-    </div>
+<div class="panel-productor">
+<div class="container py-4 py-lg-5">
 
     {% if messages %}
         {% for message in messages %}
@@ -50,98 +28,216 @@
         {% endfor %}
     {% endif %}
 
+    <!-- Encabezado del panel: saludo y accesos rápidos -->
+    <section class="panel-hero mb-4">
+        <div class="panel-hero-texto">
+            <span class="panel-hero-etiqueta"><i class="bi bi-speedometer2 me-1"></i> Panel del productor</span>
+            <h1 class="panel-hero-titulo">Mis Fincas</h1>
+            <p class="panel-hero-subtitulo">
+                {% if user.is_authenticated %}Hola, {{ user.first_name|default:user.username }}. {% endif %}Predios cafeteros registrados a tu nombre en Café Pérgamo.
+            </p>
+        </div>
+        <div class="panel-hero-acciones">
+            <a href="{% url 'finca_registro' %}" class="btn btn-panel-primario">
+                <i class="bi bi-plus-circle me-1"></i> Registrar Finca
+            </a>
+            <a href="{% url 'cosecha_registro' %}" class="btn btn-panel-secundario">
+                <i class="bi bi-flower3 me-1"></i> Registrar Cosecha
+            </a>
+            <a href="{% url 'lote_registro' %}" class="btn btn-panel-secundario">
+                <i class="bi bi-box-seam me-1"></i> Registrar Lote
+            </a>
+            <!-- Pedido directamente por el productor al revisar HU-13 en local: poder
+                 consultar los lotes ya registrados, sin esperar a HU-14 (etapas de
+                 beneficio). Ver fincas/views.py::mis_lotes_view. -->
+            <a href="{% url 'mis_lotes' %}" class="btn btn-panel-secundario">
+                <i class="bi bi-list-check me-1"></i> Mis Lotes
+            </a>
+        </div>
+    </section>
+
     {% if fincas %}
-    <!-- Mapa con todas las fincas georreferenciadas del productor -->
-    <div class="card border-0 shadow-sm rounded-4 mb-4">
-        <div class="card-body p-4">
-            <h6 class="text-uppercase fw-bold text-muted small mb-3">
-                <i class="bi bi-geo-alt me-1 text-success"></i> Ubicación de tus Fincas
-            </h6>
-            {{ fincas_geo|json_script:"fincas-geo-data" }}
-            <div id="mapa-mis-fincas" class="border rounded-3 overflow-hidden" style="width: 100%; height: 360px; background-color: #eef2ef;"></div>
+    <!-- Indicadores clave -->
+    <section class="panel-kpis mb-4" aria-label="Resumen de tu producción">
+        <div class="panel-kpi">
+            <span class="panel-kpi-icono panel-kpi-cafe"><i class="bi bi-pin-map-fill"></i></span>
+            <div>
+                <div class="panel-kpi-valor">{{ panel.total_fincas }}</div>
+                <div class="panel-kpi-etiqueta">Fincas</div>
+                <div class="panel-kpi-detalle">{{ panel.fincas_con_gps }} con GPS</div>
+            </div>
+        </div>
+        <div class="panel-kpi">
+            <span class="panel-kpi-icono panel-kpi-verde"><i class="bi bi-flower3"></i></span>
+            <div>
+                <div class="panel-kpi-valor">{{ trazabilidad.total_cosechas }}</div>
+                <div class="panel-kpi-etiqueta">Cosechas</div>
+                <div class="panel-kpi-detalle">{{ trazabilidad.kg_total|floatformat:"-2" }} kg cosechados</div>
+            </div>
+        </div>
+        <div class="panel-kpi">
+            <span class="panel-kpi-icono panel-kpi-dorado"><i class="bi bi-box-seam-fill"></i></span>
+            <div>
+                <div class="panel-kpi-valor">{{ trazabilidad.total_lotes }}</div>
+                <div class="panel-kpi-etiqueta">Lotes</div>
+                <div class="panel-kpi-detalle">{{ panel.lotes_publicados }} publicado{{ panel.lotes_publicados|pluralize:"s" }} en el catálogo</div>
+            </div>
+        </div>
+        <div class="panel-kpi">
+            <span class="panel-kpi-icono panel-kpi-verde"><i class="bi bi-bag-check-fill"></i></span>
+            <div>
+                <div class="panel-kpi-valor">{{ trazabilidad.kg_en_lotes|floatformat:"-2" }}<small> kg</small></div>
+                <div class="panel-kpi-etiqueta">Ya en lotes</div>
+                <div class="panel-kpi-detalle">{{ panel.kg_sin_lotes|floatformat:"-2" }} kg por repartir</div>
+            </div>
+        </div>
+        {% if rol_actual|tiene_permiso:"lotes.consultar" %}
+        <a href="{% url 'mis_manifestaciones_interes' %}" class="panel-kpi panel-kpi-enlace{% if panel.interesados_nuevos %} panel-kpi-alerta{% endif %}">
+            <span class="panel-kpi-icono panel-kpi-cafe"><i class="bi bi-bell-fill"></i></span>
+            <div>
+                <div class="panel-kpi-valor">{{ panel.interesados_nuevos }}</div>
+                <div class="panel-kpi-etiqueta">Interesados nuevos</div>
+                <div class="panel-kpi-detalle">Ver quién quiere tus lotes <i class="bi bi-arrow-right"></i></div>
+            </div>
+        </a>
+        {% endif %}
+    </section>
+
+    <!-- Mapa y pendientes -->
+    <div class="row g-4 mb-4">
+        <div class="col-12 col-lg-8">
+            <div class="panel-tarjeta h-100">
+                <h2 class="panel-tarjeta-titulo">
+                    <i class="bi bi-geo-alt"></i> Ubicación de tus Fincas
+                </h2>
+                {{ fincas_geo|json_script:"fincas-geo-data" }}
+                <div id="mapa-mis-fincas" class="panel-mapa" style="width: 100%; height: 380px;"></div>
+            </div>
+        </div>
+        <div class="col-12 col-lg-4">
+            <div class="panel-tarjeta h-100">
+                <h2 class="panel-tarjeta-titulo">
+                    <i class="bi bi-list-task"></i> Requiere tu atención
+                </h2>
+                <ul class="panel-pendientes">
+                    {% if panel.interesados_nuevos %}
+                    <li>
+                        <span class="panel-pendiente-icono panel-kpi-cafe"><i class="bi bi-bell-fill"></i></span>
+                        <div>
+                            <strong>{{ panel.interesados_nuevos }} interesado{{ panel.interesados_nuevos|pluralize:"s" }} nuevo{{ panel.interesados_nuevos|pluralize:"s" }}</strong>
+                            <span>en tus lotes publicados.</span>
+                            {% if rol_actual|tiene_permiso:"lotes.consultar" %}
+                            <a href="{% url 'mis_manifestaciones_interes' %}">Revisar</a>
+                            {% endif %}
+                        </div>
+                    </li>
+                    {% endif %}
+                    {% if panel.kg_sin_lotes %}
+                    <li>
+                        <span class="panel-pendiente-icono panel-kpi-dorado"><i class="bi bi-box-seam-fill"></i></span>
+                        <div>
+                            <strong>{{ panel.kg_sin_lotes|floatformat:"-2" }} kg</strong>
+                            <span>cosechados aún sin repartir en lotes.</span>
+                            <a href="{% url 'lote_registro' %}">Registrar lote</a>
+                        </div>
+                    </li>
+                    {% endif %}
+                    {% if panel.fincas_sin_gps %}
+                    <li>
+                        <span class="panel-pendiente-icono panel-kpi-verde"><i class="bi bi-geo-alt-fill"></i></span>
+                        <div>
+                            <strong>{{ panel.fincas_sin_gps }} finca{{ panel.fincas_sin_gps|pluralize:"s" }}</strong>
+                            <span>sin georreferenciación; no aparece{{ panel.fincas_sin_gps|pluralize:"n" }} en el mapa.</span>
+                        </div>
+                    </li>
+                    {% endif %}
+                    {% if not panel.interesados_nuevos and not panel.kg_sin_lotes and not panel.fincas_sin_gps %}
+                    <li class="panel-pendiente-ok">
+                        <span class="panel-pendiente-icono panel-kpi-verde"><i class="bi bi-check2-circle"></i></span>
+                        <div>
+                            <strong>Todo al día</strong>
+                            <span>No tienes pendientes por ahora.</span>
+                        </div>
+                    </li>
+                    {% endif %}
+                </ul>
+            </div>
         </div>
     </div>
 
     <!-- Trazabilidad de la producción: cosechas → lotes de cada cosecha → estado y proceso -->
-    <div class="card border-0 shadow-sm rounded-4 mb-4">
-        <div class="card-body p-4">
-            <h6 class="text-uppercase fw-bold text-muted small mb-3">
-                <i class="bi bi-diagram-3 me-1 text-success"></i> Trazabilidad de mi producción
-            </h6>
-            {% if trazabilidad.total_cosechas %}
-            {{ trazabilidad|json_script:"datos-trazabilidad" }}
-            <div class="row g-3 mb-4 text-center">
-                <div class="col-6 col-md-3"><div class="fs-4 fw-bold text-dark">{{ trazabilidad.total_cosechas }}</div><div class="small text-muted">Cosechas</div></div>
-                <div class="col-6 col-md-3"><div class="fs-4 fw-bold text-dark">{{ trazabilidad.total_lotes }}</div><div class="small text-muted">Lotes</div></div>
-                <div class="col-6 col-md-3"><div class="fs-4 fw-bold text-dark">{{ trazabilidad.kg_total|floatformat:"-2" }} kg</div><div class="small text-muted">Cosechados</div></div>
-                <div class="col-6 col-md-3"><div class="fs-4 fw-bold text-dark">{{ trazabilidad.kg_en_lotes|floatformat:"-2" }} kg</div><div class="small text-muted">Ya en lotes</div></div>
+    <div class="panel-tarjeta mb-4">
+        <h2 class="panel-tarjeta-titulo">
+            <i class="bi bi-diagram-3"></i> Trazabilidad de mi producción
+        </h2>
+        {% if trazabilidad.total_cosechas %}
+        {{ trazabilidad|json_script:"datos-trazabilidad" }}
+        <div class="row g-4">
+            <div class="col-12 col-lg-6">
+                <h3 class="panel-grafico-titulo">Kg por cosecha</h3>
+                <div style="position: relative; height: 300px;"><canvas id="grafico-kg-cosecha" aria-label="Kilogramos por cosecha: total, en lotes y disponible" role="img"></canvas></div>
             </div>
-            <div class="row g-4">
-                <div class="col-12 col-lg-6">
-                    <h6 class="small fw-semibold text-dark">Kg por cosecha</h6>
-                    <div style="position: relative; height: 300px;"><canvas id="grafico-kg-cosecha" aria-label="Kilogramos por cosecha: total, en lotes y disponible" role="img"></canvas></div>
-                </div>
-                <div class="col-12 col-lg-6">
-                    <h6 class="small fw-semibold text-dark">Lotes por cosecha (coloreado por finca)</h6>
-                    <div style="position: relative; height: 300px;"><canvas id="grafico-lotes-cosecha" aria-label="Cantidad de lotes por cosecha" role="img"></canvas></div>
-                </div>
-                <div class="col-12 col-md-6">
-                    <h6 class="small fw-semibold text-dark">Lotes por estado del lote</h6>
-                    <div style="position: relative; height: 280px;"><canvas id="grafico-lotes-estado" aria-label="Lotes por estado del lote" role="img"></canvas></div>
-                </div>
-                <div class="col-12 col-md-6">
-                    <h6 class="small fw-semibold text-dark">Lotes por proceso de beneficio</h6>
-                    <div style="position: relative; height: 280px;"><canvas id="grafico-lotes-proceso" aria-label="Lotes por proceso de beneficio" role="img"></canvas></div>
-                </div>
+            <div class="col-12 col-lg-6">
+                <h3 class="panel-grafico-titulo">Lotes por cosecha (coloreado por finca)</h3>
+                <div style="position: relative; height: 300px;"><canvas id="grafico-lotes-cosecha" aria-label="Cantidad de lotes por cosecha" role="img"></canvas></div>
             </div>
-            {% else %}
-            <p class="text-muted mb-0">Aún no tienes cosechas registradas. Cuando registres cosechas y lotes verás aquí su trazabilidad completa.</p>
-            {% endif %}
+            <div class="col-12 col-md-6">
+                <h3 class="panel-grafico-titulo">Lotes por estado del lote</h3>
+                <div style="position: relative; height: 280px;"><canvas id="grafico-lotes-estado" aria-label="Lotes por estado del lote" role="img"></canvas></div>
+            </div>
+            <div class="col-12 col-md-6">
+                <h3 class="panel-grafico-titulo">Lotes por proceso de beneficio</h3>
+                <div style="position: relative; height: 280px;"><canvas id="grafico-lotes-proceso" aria-label="Lotes por proceso de beneficio" role="img"></canvas></div>
+            </div>
         </div>
+        {% else %}
+        <p class="text-muted mb-0">Aún no tienes cosechas registradas. Cuando registres cosechas y lotes verás aquí su trazabilidad completa.</p>
+        {% endif %}
     </div>
 
     <!-- Listado en tarjetas: incluye tambien las fincas sin georreferenciación -->
-    <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
+    <h2 class="panel-seccion-titulo">Tus predios</h2>
+    <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-4">
         {% for finca in fincas %}
         <div class="col">
-            <div class="card h-100 border-0 shadow-sm rounded-4">
-                <div class="card-body p-4 d-flex flex-column">
-                    <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
-                        <h5 class="card-title fw-bold text-dark mb-0">{{ finca.nombre }}</h5>
-                        {% if finca.tiene_georreferenciacion %}
-                        <span class="badge bg-success-subtle text-success border border-success-subtle small flex-shrink-0">
-                            <i class="bi bi-geo-alt-fill me-1"></i>GPS
-                        </span>
-                        {% else %}
-                        <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle small flex-shrink-0">
-                            <i class="bi bi-dash-circle me-1"></i>Sin GPS
-                        </span>
-                        {% endif %}
-                    </div>
-                    <p class="text-muted small mb-1">
-                        <i class="bi bi-pin-map me-1"></i>{{ finca.municipio.nombre }}{% if finca.vereda %} &middot; {{ finca.vereda }}{% endif %}
-                    </p>
-                    <p class="text-muted small mb-0">
-                        <i class="bi bi-calendar3 me-1"></i>Registrada el {{ finca.creado_en|date:"d/m/Y" }}
-                    </p>
+            <article class="panel-finca h-100">
+                <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+                    <h3 class="panel-finca-nombre">{{ finca.nombre }}</h3>
+                    {% if finca.tiene_georreferenciacion %}
+                    <span class="panel-chip panel-chip-ok">
+                        <i class="bi bi-geo-alt-fill me-1"></i>GPS
+                    </span>
+                    {% else %}
+                    <span class="panel-chip panel-chip-neutro">
+                        <i class="bi bi-dash-circle me-1"></i>Sin GPS
+                    </span>
+                    {% endif %}
                 </div>
-            </div>
+                <p class="panel-finca-dato">
+                    <i class="bi bi-pin-map"></i>{{ finca.municipio.nombre }}{% if finca.vereda %} &middot; {{ finca.vereda }}{% endif %}
+                </p>
+                <p class="panel-finca-dato">
+                    <i class="bi bi-flower3"></i>{{ finca.num_cosechas }} cosecha{{ finca.num_cosechas|pluralize:"s" }}
+                </p>
+                <p class="panel-finca-dato mb-0">
+                    <i class="bi bi-calendar3"></i>Registrada el {{ finca.creado_en|date:"d/m/Y" }}
+                </p>
+            </article>
         </div>
         {% endfor %}
     </div>
     {% else %}
     <!-- Estado vacío: el productor aún no tiene fincas registradas -->
-    <div class="card border-0 shadow-sm rounded-4">
-        <div class="card-body p-5 text-center">
-            <i class="bi bi-pin-map fs-1 text-muted mb-3 d-block"></i>
-            <h5 class="fw-bold text-dark">Todavía no tienes fincas registradas</h5>
-            <p class="text-muted mb-4">Registra tu primer predio cafetero para empezar a asociar cosechas y lotes.</p>
-            <a href="{% url 'finca_registro' %}" class="btn btn-primary bg-primary px-4 fw-semibold">
-                <i class="bi bi-plus-circle me-1"></i> Registrar mi primera finca
-            </a>
-        </div>
+    <div class="panel-tarjeta text-center p-5">
+        <i class="bi bi-pin-map fs-1 text-muted mb-3 d-block"></i>
+        <h2 class="h5 fw-bold text-dark">Todavía no tienes fincas registradas</h2>
+        <p class="text-muted mb-4">Registra tu primer predio cafetero para empezar a asociar cosechas y lotes.</p>
+        <a href="{% url 'finca_registro' %}" class="btn btn-pergamo px-4">
+            <i class="bi bi-plus-circle me-1"></i> Registrar mi primera finca
+        </a>
     </div>
     {% endif %}
+</div>
 </div>
 {% endblock %}
 
