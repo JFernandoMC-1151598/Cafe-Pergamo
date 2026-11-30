@@ -108,6 +108,8 @@ from .services import (
     registrar_etapa_beneficio,
     registrar_venta_lote,
     obtener_venta_lote,
+    resumen_panel_productor,
+    resumen_flujo_produccion,
     obtener_historial_comercial_lote,
     obtener_metricas_dashboard,
     obtener_opciones_filtro_dashboard,
@@ -558,7 +560,28 @@ def admin_municipios_view(request):
     - Presenta métricas clave del catálogo y fincas vinculadas.
     - Ofrece acciones para crear, editar e inactivar/activar territorios según permisos RBAC.
     """
-    queryset = Municipio.objects.annotate(total_fincas=Count("fincas")).order_by("departamento", "nombre")
+    # El productor solo ve los municipios donde tiene fincas activas y cuenta solo las
+    # suyas; los demás roles (p. ej. administrador) ven y cuentan todo el catálogo.
+    es_productor = getattr(request, "session", {}).get("rol") == "PRODUCTOR"
+    if es_productor:
+        productor_id = _resolver_productor_id(request)
+        fincas_propias = Finca.objects.filter(
+            productor_id=productor_id, activo=True, municipio__isnull=False
+        ) if productor_id else Finca.objects.none()
+        catalogo = Municipio.objects.filter(
+            pk__in=fincas_propias.values_list("municipio_id", flat=True)
+        )
+        queryset = catalogo.annotate(
+            total_fincas=Count(
+                "fincas",
+                filter=Q(fincas__productor_id=productor_id, fincas__activo=True),
+            )
+        )
+    else:
+        fincas_propias = Finca.objects.filter(municipio__isnull=False)
+        catalogo = Municipio.objects.all()
+        queryset = catalogo.annotate(total_fincas=Count("fincas"))
+    queryset = queryset.order_by("departamento", "nombre")
 
     q = request.GET.get("q", "").strip()
     if q:
@@ -576,13 +599,13 @@ def admin_municipios_view(request):
     else:
         filtro_estado = ""
 
-    total_municipios = Municipio.objects.count()
-    activos = Municipio.objects.filter(activo=True).count()
-    inactivos = Municipio.objects.filter(activo=False).count()
-    total_fincas = Finca.objects.filter(municipio__isnull=False).count()
+    total_municipios = catalogo.count()
+    activos = catalogo.filter(activo=True).count()
+    inactivos = catalogo.filter(activo=False).count()
+    total_fincas = fincas_propias.count()
 
     departamentos = (
-        Municipio.objects.values_list("departamento", flat=True)
+        catalogo.values_list("departamento", flat=True)
         .distinct()
         .order_by("departamento")
     )
@@ -606,6 +629,7 @@ def admin_municipios_view(request):
             "filtro_dep": filtro_dep,
             "filtro_estado": filtro_estado,
             "form_crear": form_crear,
+            "es_vista_productor": es_productor,
         },
     )
 
@@ -740,6 +764,7 @@ def mis_fincas_view(request):
     fincas = (
         Finca.objects.filter(productor_id=productor_id, activo=True)
         .select_related("municipio")
+        .annotate(num_cosechas=Count("cosechas", filter=Q(cosechas__activo=True)))
         .order_by("-creado_en")
     )
 
@@ -758,13 +783,17 @@ def mis_fincas_view(request):
         if finca.tiene_georreferenciacion
     ]
 
+    trazabilidad = resumen_trazabilidad_productor(productor_id)
+
     return render(
         request,
         "fincas/mis_fincas.html",
         {
             "fincas": fincas,
             "fincas_geo": fincas_geo,
-            "trazabilidad": resumen_trazabilidad_productor(productor_id),
+            "trazabilidad": trazabilidad,
+            "produccion": resumen_flujo_produccion(productor_id),
+            "panel": resumen_panel_productor(productor_id, trazabilidad),
         },
     )
 

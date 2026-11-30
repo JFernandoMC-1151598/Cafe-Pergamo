@@ -14,16 +14,16 @@
     const PALETA_COLORES = {
         cafeOscuro: '#2B1810',
         cafeTostado: '#4A2C2A',
-        verdePergamo: '#1B381E',
-        rojoUFPS: '#990000',
-        doradoPergamo: '#B8860B',
-        verdeEsmeralda: '#2E7D32',
-        azulCielo: '#0288D1',
-        ambar: '#FFA000',
+        verdePergamo: '#2D5A27',
+        rojoUFPS: '#8C3B2A',
+        doradoPergamo: '#B07D4B',
+        verdeEsmeralda: '#7A9E5E',
+        azulCielo: '#B07D4B',
+        ambar: '#D9A441',
         purpura: '#7B1FA2',
-        grisNeutro: '#6C757D',
-        etapas: ['#4A2C2A', '#1B381E', '#B8860B', '#2E7D32', '#990000'],
-        estados: ['#1B381E', '#FFA000', '#0288D1', '#990000', '#6C757D']
+        grisNeutro: '#9A8E86',
+        etapas: ['#4A2C2A', '#2D5A27', '#B07D4B', '#7A9E5E', '#D9A441'],
+        estados: ['#2D5A27', '#D9A441', '#B07D4B', '#4A2C2A', '#9A8E86']
     };
 
     // Referencias a instancias globales de gráficos Chart.js
@@ -410,18 +410,18 @@
                     let html = '';
                     regional.forEach(r => {
                         const puntajeHtml = r.puntaje_sca_promedio > 0
-                            ? `<span class="badge bg-warning text-dark">${r.puntaje_sca_promedio} pts</span>`
+                            ? `<span class="pg-pill pg-pill-alerta">${r.puntaje_sca_promedio} pts</span>`
                             : `<span class="text-muted small">—</span>`;
 
                         html += `
                             <tr>
                                 <td class="fw-semibold">
-                                    <i class="bi bi-geo-alt-fill text-danger me-1"></i>${r.municipio}
+                                    <i class="bi bi-geo-alt-fill pg-ico me-1"></i>${r.municipio}
                                 </td>
                                 <td class="text-center">
-                                    <span class="badge bg-secondary rounded-pill">${r.lotes}</span>
+                                    <span class="pg-pill pg-pill-off">${r.total_lotes ?? r.lotes ?? 0}</span>
                                 </td>
-                                <td class="text-end fw-semibold">${formateadorNumero.format(r.volumen_total_kg)} kg</td>
+                                <td class="text-end fw-semibold">${formateadorNumero.format(r.volumen_producido_kg ?? r.volumen_total_kg ?? 0)} kg</td>
                                 <td class="text-end text-success fw-semibold">${formateadorNumero.format(r.volumen_vendido_kg)} kg</td>
                                 <td class="text-end fw-bold">${formateadorMoneda.format(r.ingresos_totales_cop)}</td>
                                 <td class="text-center">${puntajeHtml}</td>
@@ -447,13 +447,13 @@
                         html += `
                             <tr>
                                 <td>
-                                    <div class="fw-bold text-truncate" style="max-width: 140px;">${f.finca}</div>
+                                    <div class="fw-bold text-truncate" style="max-width: 140px;">${f.nombre ?? f.finca}</div>
                                     <small class="text-muted">${f.municipio}</small>
                                 </td>
                                 <td class="text-center">
-                                    <span class="badge bg-light text-dark border">${f.lotes}</span>
+                                    <span class="pg-pill pg-pill-off">${f.total_lotes ?? f.lotes ?? 0}</span>
                                 </td>
-                                <td class="text-end fw-semibold">${formateadorNumero.format(f.volumen_kg)} kg</td>
+                                <td class="text-end fw-semibold">${formateadorNumero.format(f.volumen_producido_kg ?? f.volumen_kg ?? 0)} kg</td>
                             </tr>
                         `;
                     });

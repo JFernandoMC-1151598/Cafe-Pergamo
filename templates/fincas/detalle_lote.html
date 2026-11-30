@@ -6,18 +6,24 @@
 {% block messages %}{% endblock %}
 
 {% block content %}
-<div class="container py-5">
-    <div class="row justify-content-center">
-        <div class="col-lg-9 col-xl-8">
-            <!-- Breadcrumb de Navegación -->
-            <nav aria-label="breadcrumb" class="mb-4">
-                <ol class="breadcrumb">
-                    <li class="breadcrumb-item"><a href="{% url 'home' %}" class="text-decoration-none">Inicio</a></li>
-                    <li class="breadcrumb-item"><a href="{% url 'mis_lotes' %}" class="text-decoration-none">Mis Lotes</a></li>
-                    <li class="breadcrumb-item active" aria-current="page">Lote {{ lote.codigo }}</li>
-                </ol>
-            </nav>
+<section class="pg-hero">
+    <div class="container">
+        <nav aria-label="breadcrumb" class="mb-3">
+            <ol class="breadcrumb pg-migas mb-0">
+                <li class="breadcrumb-item"><a href="{% url 'home' %}" class="text-decoration-none">Inicio</a></li>
+                <li class="breadcrumb-item"><a href="{% url 'mis_lotes' %}" class="text-decoration-none">Mis Lotes</a></li>
+                <li class="breadcrumb-item active" aria-current="page">Lote {{ lote.codigo }}</li>
+            </ol>
+        </nav>
+        <span class="pg-eyebrow"><i class="bi bi-box-seam-fill"></i> Mi producción</span>
+        <h1 class="pg-hero-titulo">Detalle del lote</h1>
+        <p class="pg-hero-texto">Trazabilidad, código QR e historiales del lote {{ lote.codigo }}.</p>
+    </div>
+</section>
 
+<div class="container pg-main">
+    <div class="row justify-content-center">
+        <div class="col-lg-10 col-xl-9">
             {% if messages %}
                 {% for message in messages %}
                     <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
@@ -28,23 +34,23 @@
             {% endif %}
 
             <!-- Datos del lote -->
-            <div class="card border-0 shadow-sm rounded-4 overflow-hidden mb-4">
-                <div class="card-header bg-white p-4 border-bottom">
+            <div class="pg-card mb-4">
+                <div class="pg-card-cabecera">
                     <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
                         <div class="d-flex align-items-center gap-3">
-                            <div class="bg-success text-white rounded-3 d-flex align-items-center justify-content-center" style="width: 48px; height: 48px;">
+                            <div class="pg-icono-lote">
                                 <i class="bi bi-box-seam fs-4"></i>
                             </div>
                             <div>
-                                <h1 class="h4 mb-0 fw-bold text-dark">Lote {{ lote.codigo }}</h1>
+                                <h2 class="h4 mb-0 fw-bold pg-titulo-lote">Lote {{ lote.codigo }}</h2>
                                 <p class="text-muted small mb-0">Registrado el {{ lote.creado_en|date:"d/m/Y" }}</p>
                                 <div class="mt-1">
-                                    <span class="badge bg-secondary-subtle text-dark border" id="badge-estado-lote">Estado: {{ lote.estado_lote.nombre|default:"Sin estado" }}</span>
-                                    {% if lote.proceso_beneficio %}<span class="badge bg-info-subtle text-dark border">Proceso: {{ lote.proceso_beneficio.nombre }}</span>{% endif %}
+                                    <span class="pg-pill pg-pill-off" id="badge-estado-lote">Estado: {{ lote.estado_lote.nombre|default:"Sin estado" }}</span>
+                                    {% if lote.proceso_beneficio %}<span class="pg-pill pg-pill-info">Proceso: {{ lote.proceso_beneficio.nombre }}</span>{% endif %}
                                 </div>
                             </div>
                         </div>
-                        <a href="{% url 'lote_cambiar_estado' lote.pk %}" class="btn btn-primary bg-primary px-4 fw-semibold" id="btn-cambiar-estado">
+                        <a href="{% url 'lote_cambiar_estado' lote.pk %}" class="btn btn-pergamo px-4 fw-semibold" id="btn-cambiar-estado">
                             <i class="bi bi-arrow-left-right me-1"></i> Cambiar estado
                         </a>
                         <a href="{% url 'lote_calidad' lote.pk %}" class="btn btn-outline-pergamo px-4 fw-semibold">
@@ -52,7 +58,7 @@
                         </a>
                     </div>
                 </div>
-                <div class="card-body p-4 small">
+                <div class="pg-card-cuerpo small">
                     <div class="row g-2">
                         <div class="col-sm-6"><strong>Finca:</strong> {{ lote.cosecha.finca.nombre }}</div>
                         <div class="col-sm-6"><strong>Municipio:</strong> {{ lote.cosecha.finca.municipio.nombre|default:"Sin municipio" }}</div>
@@ -63,15 +69,15 @@
                         <div class="col-sm-6">
                             <strong>Estado comercial:</strong>
                             {% if lote.estado_comercial == 'DISPONIBLE' %}
-                                <span class="badge bg-success text-white">Disponible</span>
+                                <span class="pg-pill pg-pill-ok">Disponible</span>
                             {% elif lote.estado_comercial == 'RESERVADO' %}
-                                <span class="badge bg-warning text-dark">Reservado</span>
+                                <span class="pg-pill pg-pill-alerta">Reservado</span>
                             {% elif lote.estado_comercial == 'NEGOCIADO' %}
-                                <span class="badge bg-info text-dark">Negociado</span>
+                                <span class="pg-pill pg-pill-info">Negociado</span>
                             {% elif lote.estado_comercial == 'VENDIDO' %}
-                                <span class="badge bg-primary text-white">Vendido</span>
+                                <span class="pg-pill pg-pill-ok">Vendido</span>
                             {% else %}
-                                <span class="badge bg-secondary text-white">Cerrado</span>
+                                <span class="pg-pill pg-pill-off">Cerrado</span>
                             {% endif %}
                             <small class="d-block text-muted mt-1">
                                 Actualizado: {{ lote.estado_comercial_actualizado_en|date:"d/m/Y H:i" }}
@@ -83,13 +89,13 @@
 
             <!-- Alerta de trazabilidad incompleta (HU28-ST1) -->
             {% if not alerta_trazabilidad.puede_publicar %}
-            <div class="card border-warning shadow-sm rounded-4 overflow-hidden mb-4" id="alerta-trazabilidad">
-                <div class="card-header bg-warning-subtle border-bottom border-warning p-4">
-                    <h2 class="h5 mb-0 fw-bold text-dark">
-                        <i class="bi bi-shield-exclamation text-warning me-2"></i>{{ alerta_trazabilidad.titulo }}
+            <div class="pg-card pg-card-alerta mb-4" id="alerta-trazabilidad">
+                <div class="pg-card-cabecera pg-card-cabecera-alerta">
+                    <h2 class="h5 mb-0 fw-bold pg-titulo-lote">
+                        <i class="bi bi-shield-exclamation pg-ico-alerta me-2"></i>{{ alerta_trazabilidad.titulo }}
                     </h2>
                 </div>
-                <div class="card-body p-4">
+                <div class="pg-card-cuerpo">
                     <p class="small text-secondary mb-3">{{ alerta_trazabilidad.mensaje }}</p>
                     <ul class="list-group list-group-flush mb-3">
                         {% for alerta in alerta_trazabilidad.alertas %}
@@ -106,35 +112,35 @@
                         </li>
                         {% endfor %}
                     </ul>
-                    <span class="badge bg-warning text-dark">Completitud: {{ alerta_trazabilidad.porcentaje }}%</span>
+                    <span class="pg-pill pg-pill-alerta">Completitud: {{ alerta_trazabilidad.porcentaje }}%</span>
                 </div>
             </div>
             {% endif %}
 
             <!-- Código QR de Trazabilidad del Lote (HU18-ST6 / SCRUM-179) -->
-            <div class="card border-0 shadow-sm rounded-4 overflow-hidden mb-4" id="seccion-codigo-qr">
-                <div class="card-header bg-white p-4 border-bottom">
+            <div class="pg-card mb-4" id="seccion-codigo-qr">
+                <div class="pg-card-cabecera">
                     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
                         <div>
-                            <h2 class="h5 mb-0 fw-bold text-dark">
-                                <i class="bi bi-qr-code text-primary me-2"></i>Código QR de Trazabilidad
+                            <h2 class="h5 mb-0 fw-bold pg-titulo-lote">
+                                <i class="bi bi-qr-code pg-ico me-2"></i>Código QR de Trazabilidad
                             </h2>
                             <p class="text-muted small mb-0">Identificador físico-digital único asignado a este lote.</p>
                         </div>
                         {% if codigo_qr %}
                             {% if codigo_qr.nivel_visibilidad == 'PUBLICA' %}
-                                <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">
+                                <span class="pg-pill pg-pill-ok">
                                     <i class="bi bi-globe me-1"></i>Visibilidad Pública
                                 </span>
                             {% else %}
-                                <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-3 py-2">
+                                <span class="pg-pill pg-pill-off">
                                     <i class="bi bi-lock-fill me-1"></i>Visibilidad Privada
                                 </span>
                             {% endif %}
                         {% endif %}
                     </div>
                 </div>
-                <div class="card-body p-4">
+                <div class="pg-card-cuerpo">
                     {% if codigo_qr and codigo_qr.imagen_base64 %}
                     <div class="row align-items-center g-4">
                         <div class="col-sm-auto text-center">
@@ -143,9 +149,9 @@
                             </div>
                         </div>
                         <div class="col-sm">
-                            <h3 class="h6 fw-bold text-dark mb-1">Identificador del Código</h3>
+                            <h3 class="h6 fw-bold mb-1" style="color: var(--pergamo-primary);">Identificador del Código</h3>
                             <div class="mb-3">
-                                <span class="badge bg-light text-dark border font-monospace px-3 py-2 fs-6">
+                                <span class="pg-codigo font-monospace">
                                     {{ codigo_qr.identificador }}
                                 </span>
                             </div>
@@ -153,27 +159,27 @@
                                 Este código QR permite a clientes y compradores acceder directamente a la ficha digital de trazabilidad del lote. Puedes conmutar su visibilidad en cualquier momento.
                             </p>
                             <div class="d-flex gap-2 flex-wrap align-items-center">
-                                <a href="{% url 'trazabilidad_qr_web' codigo_qr.identificador %}" target="_blank" class="btn btn-primary bg-primary btn-sm fw-semibold px-3">
+                                <a href="{% url 'trazabilidad_qr_web' codigo_qr.identificador %}" target="_blank" class="btn btn-pergamo btn-sm fw-semibold px-3">
                                     <i class="bi bi-box-arrow-up-right me-1"></i>Ver Ficha Digital (Escaneo)
                                 </a>
                                 <form method="POST" action="{% url 'lote_qr_visibilidad_web' lote.pk %}" class="d-inline">
                                     {% csrf_token %}
                                     {% if codigo_qr.nivel_visibilidad == 'PUBLICA' %}
                                         <input type="hidden" name="nivel_visibilidad" value="PRIVADA">
-                                        <button type="submit" class="btn btn-outline-secondary btn-sm px-3" title="Restringir acceso al QR solo para ti">
+                                        <button type="submit" class="btn btn-outline-pergamo btn-sm px-3" title="Restringir acceso al QR solo para ti">
                                             <i class="bi bi-lock-fill me-1"></i>Cambiar a Privada
                                         </button>
                                     {% else %}
                                         <input type="hidden" name="nivel_visibilidad" value="PUBLICA">
-                                        <button type="submit" class="btn btn-outline-success btn-sm px-3" title="Hacer accesible el QR al público y compradores">
+                                        <button type="submit" class="btn btn-outline-pergamo btn-sm px-3" title="Hacer accesible el QR al público y compradores">
                                             <i class="bi bi-globe me-1"></i>Cambiar a Pública
                                         </button>
                                     {% endif %}
                                 </form>
-                                <a href="{% url 'lote_qr_descargar' lote.pk %}" class="btn btn-outline-primary btn-sm px-3" title="Descargar imagen PNG del código QR">
+                                <a href="{% url 'lote_qr_descargar' lote.pk %}" class="btn btn-outline-pergamo btn-sm px-3" title="Descargar imagen PNG del código QR">
                                     <i class="bi bi-download me-1"></i>Descargar PNG
                                 </a>
-                                <a href="{% url 'lote_qr_imprimir' lote.pk %}" target="_blank" class="btn btn-outline-dark btn-sm px-3" title="Ver e imprimir etiqueta de rotulado">
+                                <a href="{% url 'lote_qr_imprimir' lote.pk %}" target="_blank" class="btn btn-outline-pergamo btn-sm px-3" title="Ver e imprimir etiqueta de rotulado">
                                     <i class="bi bi-printer me-1"></i>Imprimir Etiqueta
                                 </a>
                             </div>
@@ -182,7 +188,7 @@
                     {% else %}
                     <div class="text-center py-4">
                         <i class="bi bi-qr-code fs-1 text-muted mb-2 d-block"></i>
-                        <h5 class="fw-bold text-dark">Código QR en proceso de sincronización</h5>
+                        <h5 class="fw-bold pg-titulo-lote">Código QR en proceso de sincronización</h5>
                         <p class="text-muted small mb-0">El identificador QR se generará automáticamente al actualizar o consultar el lote.</p>
                     </div>
                     {% endif %}
@@ -190,19 +196,19 @@
             </div>
 
             <!-- Historial comercial (HU25-ST3 / SCRUM-281) -->
-            <div class="card border-0 shadow-sm rounded-4 overflow-hidden mb-4" id="historial-comercial">
-                <div class="card-header bg-white p-4 border-bottom">
-                    <h2 class="h5 mb-0 fw-bold text-dark">
-                        <i class="bi bi-clock-history me-2 text-primary"></i>Historial comercial
+            <div class="pg-card mb-4" id="historial-comercial">
+                <div class="pg-card-cabecera">
+                    <h2 class="h5 mb-0 fw-bold pg-titulo-lote">
+                        <i class="bi bi-clock-history me-2 pg-ico"></i>Historial comercial
                     </h2>
                     <p class="text-muted small mb-0">Consulta cronológica de manifestaciones, negociaciones y ventas asociadas a este lote.</p>
                 </div>
-                <div class="card-body p-4">
+                <div class="pg-card-cuerpo">
                     {% if historial_comercial %}
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle border rounded-3 overflow-hidden mb-0">
-                            <thead class="table-light">
-                                <tr class="small text-muted">
+                        <table class="table align-middle pg-tabla pg-tabla-compacta mb-0">
+                            <thead>
+                                <tr>
                                     <th>Fecha</th>
                                     <th>Operación</th>
                                     <th>Comprador</th>
@@ -219,13 +225,13 @@
                                     <td class="small text-nowrap">{{ evento.fecha|date:"d/m/Y H:i" }}</td>
                                     <td>
                                         {% if evento.tipo_operacion == 'MANIFESTACION' %}
-                                            <span class="badge bg-secondary-subtle text-secondary border">Manifestación</span>
+                                            <span class="pg-pill pg-pill-off">Manifestación</span>
                                         {% elif evento.tipo_operacion == 'NEGOCIACION' %}
-                                            <span class="badge bg-info-subtle text-info border border-info-subtle">Negociación</span>
+                                            <span class="pg-pill pg-pill-info">Negociación</span>
                                         {% elif evento.tipo_operacion == 'AVANCE_NEGOCIACION' %}
-                                            <span class="badge bg-warning-subtle text-warning border border-warning-subtle">Avance</span>
+                                            <span class="pg-pill pg-pill-alerta">Avance</span>
                                         {% else %}
-                                            <span class="badge bg-success-subtle text-success border border-success-subtle">Venta</span>
+                                            <span class="pg-pill pg-pill-ok">Venta</span>
                                         {% endif %}
                                     </td>
                                     <td class="small">
@@ -259,7 +265,7 @@
                     {% else %}
                     <div class="text-center p-4" id="historial-comercial-vacio">
                         <i class="bi bi-journal-text fs-1 text-muted mb-3 d-block"></i>
-                        <h5 class="fw-bold text-dark">Este lote todavía no tiene operaciones comerciales registradas</h5>
+                        <h5 class="fw-bold pg-titulo-lote">Este lote todavía no tiene operaciones comerciales registradas</h5>
                         <p class="text-muted mb-0">Las manifestaciones, negociaciones y ventas aparecerán aquí cuando sean registradas.</p>
                     </div>
                     {% endif %}
@@ -267,19 +273,19 @@
             </div>
 
             <!-- Historial de beneficio (HU14-ST2) -->
-            <div class="card border-0 shadow-sm rounded-4 overflow-hidden" id="historial-beneficio">
-                <div class="card-header bg-white p-4 border-bottom">
-                    <h2 class="h5 mb-0 fw-bold text-dark">
-                        <i class="bi bi-clock-history me-1 text-secondary"></i> Historial de beneficio
+            <div class="pg-card" id="historial-beneficio">
+                <div class="pg-card-cabecera">
+                    <h2 class="h5 mb-0 fw-bold pg-titulo-lote">
+                        <i class="bi bi-clock-history me-1 pg-ico"></i> Historial de beneficio
                     </h2>
                     <p class="text-muted small mb-0">Etapas registradas en orden cronológico, de la más antigua a la más reciente.</p>
                 </div>
-                <div class="card-body p-4">
+                <div class="pg-card-cuerpo">
                     {% if etapas %}
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle border rounded-3 overflow-hidden mb-0">
-                            <thead class="table-light">
-                                <tr class="small text-muted">
+                        <table class="table align-middle pg-tabla pg-tabla-compacta mb-0">
+                            <thead>
+                                <tr>
                                     <th style="width: 3rem;">#</th>
                                     <th>Fecha</th>
                                     <th>Etapa</th>
@@ -292,7 +298,7 @@
                                     <td class="text-muted small">{{ forloop.counter }}</td>
                                     <td class="fw-semibold text-dark small text-nowrap">{{ etapa.fecha|date:"d/m/Y" }}</td>
                                     <td class="small">
-                                        <span class="badge bg-info-subtle text-info border border-info-subtle">{{ etapa.get_etapa_display }}</span>
+                                        <span class="pg-pill pg-pill-info">{{ etapa.get_etapa_display }}</span>
                                     </td>
                                     <td class="small text-secondary">
                                         {% if etapa.observaciones %}{{ etapa.observaciones|linebreaksbr }}{% else %}<span class="fst-italic text-muted">Sin observaciones</span>{% endif %}
@@ -306,9 +312,9 @@
                     <!-- Estado vacío -->
                     <div class="text-center p-4" id="historial-vacio">
                         <i class="bi bi-hourglass fs-1 text-muted mb-3 d-block"></i>
-                        <h5 class="fw-bold text-dark">Este lote todavía no tiene etapas de beneficio registradas</h5>
+                        <h5 class="fw-bold pg-titulo-lote">Este lote todavía no tiene etapas de beneficio registradas</h5>
                         <p class="text-muted mb-4">Pase el lote a "En Beneficio" e indique su etapa (despulpado, fermentación, lavado o secado) para empezar su historial.</p>
-                        <a href="{% url 'lote_cambiar_estado' lote.pk %}" class="btn btn-primary bg-primary px-4 fw-semibold">
+                        <a href="{% url 'lote_cambiar_estado' lote.pk %}" class="btn btn-pergamo px-4 fw-semibold">
                             <i class="bi bi-arrow-left-right me-1"></i> Cambiar estado y registrar la primera etapa
                         </a>
                     </div>

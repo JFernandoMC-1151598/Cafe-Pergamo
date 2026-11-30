@@ -7,108 +7,147 @@
 
 {% block content %}
 <div class="auth-wrapper py-5">
-    <div class="auth-container">
-        <div class="auth-card">
-            <!-- Encabezado de la Tarjeta -->
-            <div class="auth-header">
-                <div class="brand-icon">
-                    <i class="bi bi-cup-hot-fill"></i>
-                </div>
-                <h1>Café Pérgamo</h1>
-                <p>Accede a tu cuenta en la plataforma cafetera</p>
+    <div class="login-shell">
+
+        <!-- ============ Columna izquierda: formulario ============ -->
+        <section class="login-pane" aria-labelledby="login-titulo">
+            <div class="login-brand">
+                <span class="login-brand-mark"><i class="bi bi-cup-hot-fill"></i></span>
+                <span class="login-brand-name">Café Pérgamo</span>
+                <span class="auth-ufps login-ufps">
+                    <img src="{% static 'img/logo-ufps.png' %}" alt="Universidad Francisco de Paula Santander (UFPS)"
+                        height="44">
+                </span>
             </div>
 
-            <!-- Cuerpo del Formulario -->
-            <div class="auth-body">
-                <div class="text-center mb-4">
-                    <h2 class="h4 fw-bold text-dark mb-1">Bienvenido de nuevo</h2>
-                    <p class="text-muted small">Ingresa tus credenciales para continuar</p>
+            <div class="login-heading">
+                <h1 id="login-titulo">¡Hola de nuevo!</h1>
+                <p>Ingresa a tu cuenta para gestionar tus fincas, lotes y negociaciones.</p>
+            </div>
+
+            <!-- Notificaciones y Mensajes Flash de Django -->
+            {% if messages %}
+            {% for message in messages %}
+            <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+            </div>
+            {% endfor %}
+            {% endif %}
+
+            <!-- Alerta general de error (JavaScript) -->
+            <div id="general-alert" class="alert alert-danger d-none" role="alert">
+                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                <span id="general-alert-message">Por favor, completa correctamente todos los campos
+                    obligatorios.</span>
+            </div>
+
+            <!-- Formulario de Inicio de Sesión -->
+            <form id="loginForm" action="{% url 'login' %}" method="POST" novalidate>
+                {% csrf_token %}
+
+                <!-- Campo Correo Electrónico -->
+                <div class="login-field">
+                    <label for="email" class="form-label">Correo electrónico</label>
+                    <div class="login-control">
+                        <i class="bi bi-envelope login-control-icon" aria-hidden="true"></i>
+                        <input type="email" class="form-control" id="email" name="email"
+                            placeholder="correo@ejemplo.com" autocomplete="email" value="{{ email|default:'' }}"
+                            required>
+                    </div>
+                    <div class="invalid-feedback" id="email-feedback">Por favor, ingresa un correo electrónico
+                        válido.</div>
                 </div>
 
-                <!-- Notificaciones y Mensajes Flash de Django -->
-                {% if messages %}
-                {% for message in messages %}
-                <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
-                    {{ message }}
-                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
-                </div>
-                {% endfor %}
-                {% endif %}
-
-                <!-- Alerta general de error (JavaScript) -->
-                <div id="general-alert" class="alert alert-danger d-none" role="alert">
-                    <i class="bi bi-exclamation-triangle-fill me-2"></i>
-                    <span id="general-alert-message">Por favor, completa correctamente todos los campos
-                        obligatorios.</span>
-                </div>
-
-                <!-- Formulario de Inicio de Sesión -->
-                <form id="loginForm" action="{% url 'login' %}" method="POST" novalidate>
-                    {% csrf_token %}
-
-                    <!-- Campo Correo Electrónico -->
-                    <div class="mb-3">
-                        <label for="email" class="form-label">Correo Electrónico <span
-                                class="text-danger">*</span></label>
-                        <div class="input-group">
-                            <span class="input-group-text"><i class="bi bi-envelope"></i></span>
-                            <input type="email" class="form-control" id="email" name="email"
-                                placeholder="correo@ejemplo.com" autocomplete="email" required>
-                            <div class="invalid-feedback" id="email-feedback">Por favor, ingresa un correo electrónico
-                                válido.</div>
-                        </div>
-                    </div>
-
-                    <!-- Campo Contraseña con botón mostrar/ocultar -->
-                    <div class="mb-3">
-                        <label for="password" class="form-label">Contraseña <span class="text-danger">*</span></label>
-                        <div class="input-group">
-                            <span class="input-group-text"><i class="bi bi-lock"></i></span>
-                            <input type="password" class="form-control" id="password" name="password"
-                                placeholder="••••••••" autocomplete="current-password" required>
-                            <button type="button" class="btn btn-password-toggle" id="togglePasswordBtn"
-                                aria-label="Mostrar u ocultar contraseña">
-                                <i class="bi bi-eye" id="togglePasswordIcon"></i>
-                            </button>
-                            <div class="invalid-feedback" id="password-feedback">Por favor, ingresa tu contraseña.</div>
-                        </div>
-                    </div>
-
-                    <!-- Recordarme y Recuperación de Contraseña -->
-                    <div class="d-flex justify-content-between align-items-center mb-4">
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="remember_me" name="remember_me">
-                            <label class="form-check-label small text-muted" for="remember_me">
-                                Recordarme
-                            </label>
-                        </div>
-                        <div>
-                            <a href="{% url 'recuperar_contrasena' %}" class="auth-link small">¿Olvidaste tu
-                                contraseña?</a>
-                        </div>
-                    </div>
-
-                    <!-- Botón de Envío -->
-                    <div class="d-grid gap-2">
-                        <button type="submit" class="btn btn-pergamo py-2" id="submitLoginBtn">
-                            <i class="bi bi-box-arrow-in-right me-1"></i> Iniciar Sesión
+                <!-- Campo Contraseña con botón mostrar/ocultar -->
+                <div class="login-field">
+                    <label for="password" class="form-label">Contraseña</label>
+                    <div class="login-control">
+                        <i class="bi bi-lock login-control-icon" aria-hidden="true"></i>
+                        <input type="password" class="form-control" id="password" name="password"
+                            placeholder="••••••••" autocomplete="current-password" required>
+                        <button type="button" class="btn-password-toggle" id="togglePasswordBtn"
+                            aria-label="Mostrar u ocultar contraseña">
+                            <i class="bi bi-eye" id="togglePasswordIcon"></i>
                         </button>
                     </div>
-                </form>
+                    <div class="invalid-feedback" id="password-feedback">Por favor, ingresa tu contraseña.</div>
+                </div>
 
-                <!-- Pie de la Tarjeta con Enlace a Registro -->
-                <div class="auth-footer text-center">
-                    <p class="text-muted small mb-0">
-                        ¿No tienes una cuenta aún?
-                        <a href="{% url 'registro' %}" class="auth-link ms-1">Regístrate aquí</a>
-                    </p>
+                <!-- Recordarme y Recuperación de Contraseña -->
+                <div class="login-options">
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="remember_me" name="remember_me">
+                        <label class="form-check-label" for="remember_me">Recordarme</label>
+                    </div>
+                    <a href="{% url 'recuperar_contrasena' %}" class="auth-link">¿Olvidaste tu contraseña?</a>
+                </div>
+
+                <!-- Botón de Envío -->
+                <button type="submit" class="btn btn-pergamo login-submit" id="submitLoginBtn">
+                    Iniciar sesión <i class="bi bi-arrow-right-short ms-1"></i>
+                </button>
+            </form>
+
+            <div class="login-divider"><span>¿Aún no tienes cuenta?</span></div>
+
+            <a href="{% url 'registro' %}" class="btn login-register">
+                <i class="bi bi-person-plus me-1"></i> Crear una cuenta
+            </a>
+        </section>
+
+        <!-- ============ Columna derecha: carrusel ilustrado ============ -->
+        <aside class="login-visual" aria-label="Presentación de la plataforma" data-login-carousel>
+            <div class="login-slides">
+                <figure class="login-slide is-active" data-slide>
+                    <img src="{% static 'img/hero-coffee.jpg' %}" alt="Granos de café recién cosechados"
+                        loading="lazy">
+                    <figcaption>
+                        <strong>Del cafetal a tu taza</strong>
+                        <span>Conecta con productores y descubre lotes de café con origen verificable.</span>
+                    </figcaption>
+                </figure>
+                <figure class="login-slide" data-slide>
+                    <img src="{% static 'img/card-finca.jpg' %}" alt="Finca cafetera" loading="lazy">
+                    <figcaption>
+                        <strong>Tus fincas, en un solo lugar</strong>
+                        <span>Registra predios, cosechas y lotes con su ubicación en el mapa.</span>
+                    </figcaption>
+                </figure>
+                <figure class="login-slide" data-slide>
+                    <img src="{% static 'img/card-catalogo.jpg' %}" alt="Catálogo de café" loading="lazy">
+                    <figcaption>
+                        <strong>Catálogo claro y confiable</strong>
+                        <span>Publica tus lotes y recibe el interés de compradores reales.</span>
+                    </figcaption>
+                </figure>
+                <figure class="login-slide" data-slide>
+                    <img src="{% static 'img/card-trazabilidad.jpg' %}" alt="Trazabilidad del café" loading="lazy">
+                    <figcaption>
+                        <strong>Trazabilidad de principio a fin</strong>
+                        <span>Sigue cada etapa del proceso, de la cosecha a la venta del lote.</span>
+                    </figcaption>
+                </figure>
+            </div>
+
+            <div class="login-visual-controls">
+                <div class="login-dots" role="tablist" aria-label="Diapositivas"></div>
+                <div class="login-arrows">
+                    <button type="button" class="login-arrow" data-carousel-prev aria-label="Diapositiva anterior">
+                        <i class="bi bi-arrow-left"></i>
+                    </button>
+                    <button type="button" class="login-arrow" data-carousel-next aria-label="Diapositiva siguiente">
+                        <i class="bi bi-arrow-right"></i>
+                    </button>
                 </div>
             </div>
-        </div>
+        </aside>
+
     </div>
 </div>
 {% endblock %}
 
 {% block extra_js %}
 <script src="{% static 'js/login.js' %}"></script>
+<script src="{% static 'js/login_carousel.js' %}"></script>
 {% endblock %}

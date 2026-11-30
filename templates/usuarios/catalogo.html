@@ -1,31 +1,37 @@
 {% extends 'base.html' %}
 {% load static %}
 {% load rbac_tags %}
+{% load catalogo_tags %}
 
 {% block title %}Catálogo Comercial de Café — Café Pérgamo{% endblock %}
 
 {% block messages %}{% endblock %}
 
 {% block content %}
-<!-- Hero Section -->
-<section class="py-5 position-relative shadow-sm" style="background: linear-gradient(135deg, #2B1810 0%, #4A2C2A 50%, #1B381E 100%) !important; color: #ffffff !important;">
-    <div class="container py-4 text-center">
-        <span class="badge bg-warning text-dark px-3 py-2 rounded-pill fw-bold text-uppercase mb-3 shadow-sm">
+<!-- Hero del catálogo -->
+<section class="cat-hero">
+    <div class="container cat-hero-inner">
+        <span class="cat-eyebrow">
             <i class="bi bi-award me-1"></i> Origen Norte de Santander
         </span>
-        <h1 class="display-5 fw-bold mb-3" style="color: #ffffff !important;">{% if es_mi_catalogo %}Mi Catálogo{% else %}Catálogo Comercial de Cafés Especiales{% endif %}</h1>
-        <p class="lead mx-auto mb-0" style="color: rgba(255, 255, 255, 0.9) !important; max-width: 720px;">
+        <h1 class="cat-hero-title">{% if es_mi_catalogo %}Mi Catálogo{% else %}Catálogo Comercial de Cafés Especiales{% endif %}</h1>
+        <p class="cat-hero-lead">
             {% if es_mi_catalogo %}
             Los lotes que usted tiene publicados en el catálogo comercial, tal como los ven los compradores.
             {% else %}
             Vitrina pública de lotes con trazabilidad completa de origen, verificación de cosecha y evaluaciones sensoriales y físicas certificadas.
             {% endif %}
         </p>
+        <ul class="cat-hero-stats">
+            <li><i class="bi bi-box-seam"></i><span><strong>{{ total_catalogo }}</strong> lote{{ total_catalogo|pluralize:"s" }} en el catálogo</span></li>
+            <li><i class="bi bi-patch-check"></i><span>Trazabilidad verificada</span></li>
+            <li><i class="bi bi-handshake"></i><span>Negociación directa con el productor</span></li>
+        </ul>
     </div>
 </section>
 
 <!-- Contenedor Principal del Catálogo -->
-<div class="container py-5">
+<div class="container cat-main">
     {% if messages %}
         {% for message in messages %}
             <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
@@ -36,159 +42,145 @@
     {% endif %}
 
     <!-- Barra de Filtros Multicriterio (HU-20 / SCRUM-246, SCRUM-247, SCRUM-251) -->
-    <div class="card border-0 shadow-sm rounded-4 mb-4 bg-white">
-        <div class="card-body p-4">
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
-                <div class="d-flex align-items-center gap-2">
-                    <span class="badge bg-primary-subtle text-primary p-2 rounded-3">
-                        <i class="bi bi-funnel-fill fs-6"></i>
-                    </span>
-                    <h5 class="fw-bold text-dark mb-0">Filtrar Lotes Disponibles</h5>
+    <div class="cat-filtros">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <span class="cat-filtros-icono"><i class="bi bi-funnel-fill"></i></span>
+                <h2 class="h5 fw-bold mb-0">Filtrar Lotes Disponibles</h2>
+            </div>
+            {% if hay_filtros_activos %}
+            <a href="{% url 'catalogo' %}" class="btn btn-outline-pergamo btn-sm rounded-pill px-3" id="btn-limpiar-filtros-top">
+                <i class="bi bi-arrow-counterclockwise me-1"></i>Limpiar todos los filtros
+            </a>
+            {% endif %}
+        </div>
+
+        <form method="GET" action="{% url 'catalogo' %}" class="row g-3" id="form-filtros-catalogo">
+            <!-- Filtro Municipio (SCRUM-247 / HU20-ST2) -->
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="id_filtro_municipio" class="cat-label">
+                    <i class="bi bi-geo-alt me-1"></i>Municipio
+                </label>
+                <select name="municipio" id="id_filtro_municipio" class="form-select">
+                    <option value="">Todos los municipios</option>
+                    {% for mun in opciones.municipios %}
+                    <option value="{{ mun.pk }}" {% if filtros_activos.municipio == mun.pk|stringformat:"s" %}selected{% endif %}>
+                        {{ mun.nombre }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Filtro Variedad -->
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="id_filtro_variedad" class="cat-label">
+                    <i class="bi bi-flower1 me-1"></i>Variedad
+                </label>
+                <select name="variedad" id="id_filtro_variedad" class="form-select">
+                    <option value="">Todas las variedades</option>
+                    {% for var in opciones.variedades %}
+                    <option value="{{ var.pk }}" {% if filtros_activos.variedad == var.pk|stringformat:"s" %}selected{% endif %}>
+                        {{ var.nombre }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Filtro Proceso de Beneficio -->
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="id_filtro_proceso" class="cat-label">
+                    <i class="bi bi-gear-wide-connected me-1"></i>Proceso
+                </label>
+                <select name="proceso" id="id_filtro_proceso" class="form-select">
+                    <option value="">Todos los procesos</option>
+                    {% for proc in opciones.procesos %}
+                    <option value="{{ proc.pk }}" {% if filtros_activos.proceso == proc.pk|stringformat:"s" %}selected{% endif %}>
+                        {{ proc.nombre }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Filtro Calidad Mínima SCA (SCRUM-251 / HU20-ST6) -->
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="id_filtro_puntaje_min" class="cat-label">
+                    <i class="bi bi-star-fill me-1"></i>Calidad Mínima SCA
+                </label>
+                <select name="puntaje_min" id="id_filtro_puntaje_min" class="form-select">
+                    <option value="">Cualquier puntaje</option>
+                    {% for pts in opciones.puntajes_minimos %}
+                    <option value="{{ pts }}" {% if filtros_activos.puntaje_min == pts|stringformat:"s" %}selected{% endif %}>
+                        {{ pts }}+ pts SCA {% if pts >= 88 %}(Excepcional){% elif pts >= 86 %}(Excelente){% elif pts >= 84 %}(Muy Bueno){% else %}(Especialidad){% endif %}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Búsqueda libre por texto (q) -->
+            <div class="col-12 col-md-8 col-lg-9">
+                <label for="id_filtro_q" class="cat-label">
+                    <i class="bi bi-search me-1"></i>Búsqueda libre
+                </label>
+                <div class="cat-buscador">
+                    <i class="bi bi-search"></i>
+                    <input type="text" name="q" id="id_filtro_q" class="form-control" placeholder="Buscar por código de lote, nombre de finca, vereda, municipio o notas de cata..." value="{{ filtros_activos.q }}">
                 </div>
+            </div>
+
+            <!-- Botones de Acción -->
+            <div class="col-12 col-md-4 col-lg-3 d-flex align-items-end gap-2">
+                <button type="submit" class="btn btn-pergamo cat-btn-filtrar flex-grow-1" id="btn-aplicar-filtros">
+                    <i class="bi bi-funnel me-1"></i>Filtrar
+                </button>
                 {% if hay_filtros_activos %}
-                <a href="{% url 'catalogo' %}" class="btn btn-outline-secondary btn-sm" id="btn-limpiar-filtros-top">
-                    <i class="bi bi-arrow-counterclockwise me-1"></i>Limpiar todos los filtros
+                <a href="{% url 'catalogo' %}" class="btn btn-outline-pergamo cat-btn-reset" title="Restablecer filtros">
+                    <i class="bi bi-x-lg"></i>
                 </a>
                 {% endif %}
             </div>
+        </form>
 
-            <form method="GET" action="{% url 'catalogo' %}" class="row g-3" id="form-filtros-catalogo">
-                <!-- Filtro Municipio (SCRUM-247 / HU20-ST2) -->
-                <div class="col-12 col-sm-6 col-lg-3">
-                    <label for="id_filtro_municipio" class="form-label small fw-semibold text-dark mb-1">
-                        <i class="bi bi-geo-alt text-danger me-1"></i>Municipio
-                    </label>
-                    <select name="municipio" id="id_filtro_municipio" class="form-select form-select-sm">
-                        <option value="">Todos los municipios</option>
-                        {% for mun in opciones.municipios %}
-                        <option value="{{ mun.pk }}" {% if filtros_activos.municipio == mun.pk|stringformat:"s" %}selected{% endif %}>
-                            {{ mun.nombre }}
-                        </option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <!-- Filtro Variedad -->
-                <div class="col-12 col-sm-6 col-lg-3">
-                    <label for="id_filtro_variedad" class="form-label small fw-semibold text-dark mb-1">
-                        <i class="bi bi-flower1 text-success me-1"></i>Variedad
-                    </label>
-                    <select name="variedad" id="id_filtro_variedad" class="form-select form-select-sm">
-                        <option value="">Todas las variedades</option>
-                        {% for var in opciones.variedades %}
-                        <option value="{{ var.pk }}" {% if filtros_activos.variedad == var.pk|stringformat:"s" %}selected{% endif %}>
-                            {{ var.nombre }}
-                        </option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <!-- Filtro Proceso de Beneficio -->
-                <div class="col-12 col-sm-6 col-lg-3">
-                    <label for="id_filtro_proceso" class="form-label small fw-semibold text-dark mb-1">
-                        <i class="bi bi-gear-wide-connected text-info me-1"></i>Proceso
-                    </label>
-                    <select name="proceso" id="id_filtro_proceso" class="form-select form-select-sm">
-                        <option value="">Todos los procesos</option>
-                        {% for proc in opciones.procesos %}
-                        <option value="{{ proc.pk }}" {% if filtros_activos.proceso == proc.pk|stringformat:"s" %}selected{% endif %}>
-                            {{ proc.nombre }}
-                        </option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <!-- Filtro Calidad Mínima SCA (SCRUM-251 / HU20-ST6) -->
-                <div class="col-12 col-sm-6 col-lg-3">
-                    <label for="id_filtro_puntaje_min" class="form-label small fw-semibold text-dark mb-1">
-                        <i class="bi bi-star-fill text-warning me-1"></i>Calidad Mínima SCA
-                    </label>
-                    <select name="puntaje_min" id="id_filtro_puntaje_min" class="form-select form-select-sm">
-                        <option value="">Cualquier puntaje</option>
-                        {% for pts in opciones.puntajes_minimos %}
-                        <option value="{{ pts }}" {% if filtros_activos.puntaje_min == pts|stringformat:"s" %}selected{% endif %}>
-                            {{ pts }}+ pts SCA {% if pts >= 88 %}(Excepcional){% elif pts >= 86 %}(Excelente){% elif pts >= 84 %}(Muy Bueno){% else %}(Especialidad){% endif %}
-                        </option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <!-- Búsqueda libre por texto (q) -->
-                <div class="col-12 col-md-8 col-lg-9">
-                    <label for="id_filtro_q" class="form-label small fw-semibold text-dark mb-1">
-                        <i class="bi bi-search me-1"></i>Búsqueda libre
-                    </label>
-                    <div class="input-group input-group-sm">
-                        <span class="input-group-text bg-light border-end-0">
-                            <i class="bi bi-search text-muted"></i>
-                        </span>
-                        <input type="text" name="q" id="id_filtro_q" class="form-control form-control-sm border-start-0" placeholder="Buscar por código de lote, nombre de finca, vereda, municipio o notas de cata..." value="{{ filtros_activos.q }}">
-                    </div>
-                </div>
-
-                <!-- Botones de Acción -->
-                <div class="col-12 col-md-4 col-lg-3 d-flex align-items-end gap-2">
-                    <button type="submit" class="btn btn-primary bg-primary btn-sm fw-semibold flex-grow-1" id="btn-aplicar-filtros">
-                        <i class="bi bi-funnel me-1"></i>Filtrar
-                    </button>
-                    {% if hay_filtros_activos %}
-                    <a href="{% url 'catalogo' %}" class="btn btn-outline-secondary btn-sm" title="Restablecer filtros">
-                        <i class="bi bi-x-lg"></i>
-                    </a>
+        <!-- Badges de filtros activos -->
+        {% if hay_filtros_activos %}
+        <div class="cat-activos">
+            <span class="small text-muted fw-semibold">Filtros activos:</span>
+            {% if filtros_activos.municipio %}
+                {% for mun in opciones.municipios %}
+                    {% if filtros_activos.municipio == mun.pk|stringformat:"s" %}
+                        <span class="cat-chip-filtro"><i class="bi bi-geo-alt me-1"></i>{{ mun.nombre }}</span>
                     {% endif %}
-                </div>
-            </form>
-
-            <!-- Badges de filtros activos -->
-            {% if hay_filtros_activos %}
-            <div class="pt-3 mt-3 border-top d-flex align-items-center flex-wrap gap-2">
-                <span class="small text-muted fw-semibold">Filtros activos:</span>
-                {% if filtros_activos.municipio %}
-                    {% for mun in opciones.municipios %}
-                        {% if filtros_activos.municipio == mun.pk|stringformat:"s" %}
-                            <span class="badge bg-light text-dark border">
-                                <i class="bi bi-geo-alt text-danger me-1"></i>{{ mun.nombre }}
-                            </span>
-                        {% endif %}
-                    {% endfor %}
-                {% endif %}
-                {% if filtros_activos.variedad %}
-                    {% for var in opciones.variedades %}
-                        {% if filtros_activos.variedad == var.pk|stringformat:"s" %}
-                            <span class="badge bg-light text-dark border">
-                                <i class="bi bi-flower1 text-success me-1"></i>{{ var.nombre }}
-                            </span>
-                        {% endif %}
-                    {% endfor %}
-                {% endif %}
-                {% if filtros_activos.proceso %}
-                    {% for proc in opciones.procesos %}
-                        {% if filtros_activos.proceso == proc.pk|stringformat:"s" %}
-                            <span class="badge bg-light text-dark border">
-                                <i class="bi bi-gear-wide-connected text-info me-1"></i>{{ proc.nombre }}
-                            </span>
-                        {% endif %}
-                    {% endfor %}
-                {% endif %}
-                {% if filtros_activos.puntaje_min %}
-                    <span class="badge bg-warning-subtle text-dark border border-warning-subtle">
-                        <i class="bi bi-star-fill text-warning me-1"></i>≥ {{ filtros_activos.puntaje_min }} pts SCA
-                    </span>
-                {% endif %}
-                {% if filtros_activos.q %}
-                    <span class="badge bg-light text-dark border">
-                        <i class="bi bi-search me-1"></i>"{{ filtros_activos.q }}"
-                    </span>
-                {% endif %}
-            </div>
+                {% endfor %}
+            {% endif %}
+            {% if filtros_activos.variedad %}
+                {% for var in opciones.variedades %}
+                    {% if filtros_activos.variedad == var.pk|stringformat:"s" %}
+                        <span class="cat-chip-filtro"><i class="bi bi-flower1 me-1"></i>{{ var.nombre }}</span>
+                    {% endif %}
+                {% endfor %}
+            {% endif %}
+            {% if filtros_activos.proceso %}
+                {% for proc in opciones.procesos %}
+                    {% if filtros_activos.proceso == proc.pk|stringformat:"s" %}
+                        <span class="cat-chip-filtro"><i class="bi bi-gear-wide-connected me-1"></i>{{ proc.nombre }}</span>
+                    {% endif %}
+                {% endfor %}
+            {% endif %}
+            {% if filtros_activos.puntaje_min %}
+                <span class="cat-chip-filtro cat-chip-filtro-sca">
+                    <i class="bi bi-star-fill me-1"></i>≥ {{ filtros_activos.puntaje_min }} pts SCA
+                </span>
+            {% endif %}
+            {% if filtros_activos.q %}
+                <span class="cat-chip-filtro"><i class="bi bi-search me-1"></i>"{{ filtros_activos.q }}"</span>
             {% endif %}
         </div>
+        {% endif %}
     </div>
 
     <!-- Encabezado de Resultados -->
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
+    <div class="cat-resultados-head">
         <div>
-            <h2 class="h4 fw-bold text-dark mb-1">
+            <h2 class="cat-resultados-titulo">
                 {% if hay_filtros_activos %}
                     Resultados de Búsqueda
                 {% else %}
@@ -204,7 +196,7 @@
             </p>
         </div>
         {% if rol_actual|tiene_permiso:"lotes.consultar" %}
-        <a href="{% url 'mis_lotes' %}" class="btn btn-outline-primary btn-sm">
+        <a href="{% url 'mis_lotes' %}" class="btn btn-outline-pergamo btn-sm rounded-pill px-3">
             <i class="bi bi-boxes me-1"></i>Gestionar Mis Lotes
         </a>
         {% endif %}
@@ -214,98 +206,92 @@
     {% if lotes %}
     <div class="row g-4">
         {% for lote in lotes %}
-        <div class="col-md-6 col-lg-4">
-            <div class="card h-100 border-0 shadow-sm rounded-4 overflow-hidden position-relative hover-lift transition-all">
-                <!-- Banner de Calidad Superior -->
-                <div class="p-3 text-white d-flex align-items-center justify-content-between" style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);">
-                    <div>
-                        <span class="badge bg-white text-dark fw-bold px-2 py-1">
-                            Lote {{ lote.codigo }}
-                        </span>
-                    </div>
+        <div class="col-md-6 col-xl-4">
+            <article class="cat-card">
+                <!-- Imagen decorativa con código del lote y puntaje de calidad -->
+                {% with proceso_foto=lote.proceso_beneficio.nombre|foto_proceso %}
+                <div class="cat-card-media cat-proceso-{{ proceso_foto }}">
+                    <span class="cat-chip-codigo">Lote {{ lote.codigo }}</span>
                     {% if lote.caracteristicas_calidad and lote.caracteristicas_calidad.puntaje_taza %}
-                    <div class="text-end">
-                        <span class="badge bg-warning text-dark fw-bold px-2 py-1 shadow-sm fs-6">
-                            <i class="bi bi-star-fill text-dark me-1"></i>{{ lote.caracteristicas_calidad.puntaje_taza }} SCA
-                        </span>
-                    </div>
+                    <span class="cat-chip-sca">
+                        <i class="bi bi-star-fill me-1"></i>{{ lote.caracteristicas_calidad.puntaje_taza }} SCA
+                    </span>
                     {% endif %}
                 </div>
+                {% endwith %}
 
-                <div class="card-body p-4 d-flex flex-column">
+                <div class="cat-card-body">
                     <!-- Finca y Municipio -->
-                    <div class="mb-3">
-                        <h5 class="fw-bold text-dark mb-1">{{ lote.cosecha.finca.nombre }}</h5>
-                        <p class="text-muted small mb-0">
-                            <i class="bi bi-geo-alt text-danger me-1"></i>
-                            {% if lote.cosecha.finca.municipio %}
-                                {{ lote.cosecha.finca.municipio.nombre }}, {{ lote.cosecha.finca.municipio.departamento }}
-                            {% else %}
-                                Norte de Santander
-                            {% endif %}
-                            {% if lote.cosecha.finca.vereda %}
-                                <span class="text-secondary">(Vda. {{ lote.cosecha.finca.vereda }})</span>
-                            {% endif %}
+                    <div class="cat-card-head">
+                        <h3 class="cat-card-finca">{{ lote.cosecha.finca.nombre }}</h3>
+                        <p class="cat-card-ubicacion">
+                            <i class="bi bi-geo-alt-fill"></i>
+                            <span>
+                                {% if lote.cosecha.finca.municipio %}
+                                    {{ lote.cosecha.finca.municipio.nombre }}, {{ lote.cosecha.finca.municipio.departamento }}
+                                {% else %}
+                                    Norte de Santander
+                                {% endif %}
+                                {% if lote.cosecha.finca.vereda %}
+                                    <span class="cat-vereda">(Vda. {{ lote.cosecha.finca.vereda }})</span>
+                                {% endif %}
+                            </span>
                         </p>
                     </div>
 
-                    <!-- Ficha Técnica -->
-                    <div class="bg-light rounded-3 p-3 mb-3 small flex-grow-1">
-                        <div class="d-flex justify-content-between py-1 border-bottom">
-                            <span class="text-muted">Variedad:</span>
-                            <span class="fw-semibold text-dark">{{ lote.cosecha.variedad.nombre|default:"Tradicional" }}</span>
-                        </div>
-                        <div class="d-flex justify-content-between py-1 border-bottom">
-                            <span class="text-muted">Proceso de Beneficio:</span>
-                            <span class="fw-semibold text-dark">{{ lote.proceso_beneficio.nombre|default:"Lavado" }}</span>
-                        </div>
-                        <div class="d-flex justify-content-between py-1 border-bottom">
-                            <span class="text-muted">Cantidad Disponible:</span>
-                            <span class="fw-bold text-success">{{ lote.cantidad }} kg</span>
+                    <!-- Etiquetas de variedad y proceso -->
+                    <div class="cat-tags">
+                        <span class="cat-tag" title="Variedad"><i class="bi bi-flower1"></i>{{ lote.cosecha.variedad.nombre|default:"Tradicional" }}</span>
+                        <span class="cat-tag cat-tag-proceso" title="Proceso de beneficio"><i class="bi bi-droplet-half"></i>{{ lote.proceso_beneficio.nombre|default:"Lavado" }}</span>
+                    </div>
+
+                    <!-- Ficha técnica -->
+                    <dl class="cat-stats">
+                        <div class="cat-stat">
+                            <dt>Disponible</dt>
+                            <dd class="cat-stat-kg">{{ lote.cantidad }} kg</dd>
                         </div>
                         {% if lote.caracteristicas_calidad and lote.caracteristicas_calidad.humedad %}
-                        <div class="d-flex justify-content-between py-1 border-bottom">
-                            <span class="text-muted">Humedad:</span>
-                            <span class="text-dark">{{ lote.caracteristicas_calidad.humedad }}%</span>
+                        <div class="cat-stat">
+                            <dt>Humedad</dt>
+                            <dd>{{ lote.caracteristicas_calidad.humedad }}%</dd>
                         </div>
                         {% endif %}
                         {% if lote.cosecha.fecha_cosecha %}
-                        <div class="d-flex justify-content-between py-1">
-                            <span class="text-muted">Fecha Cosecha:</span>
-                            <span class="text-dark">{{ lote.cosecha.fecha_cosecha|date:"M Y" }}</span>
+                        <div class="cat-stat">
+                            <dt>Cosecha</dt>
+                            <dd>{{ lote.cosecha.fecha_cosecha|date:"M Y" }}</dd>
                         </div>
                         {% endif %}
-                    </div>
+                    </dl>
 
                     <!-- Perfil Sensorial (si existe) -->
                     {% if lote.caracteristicas_calidad and lote.caracteristicas_calidad.perfil_sensorial %}
-                    <div class="mb-3">
-                        <span class="small text-muted d-block fw-semibold mb-1">Notas Sensoriales:</span>
-                        <p class="small text-secondary fst-italic mb-0 bg-white border rounded p-2">
-                            "{{ lote.caracteristicas_calidad.perfil_sensorial }}"
-                        </p>
-                    </div>
+                    <blockquote class="cat-notas">
+                        <span class="cat-notas-titulo">Notas Sensoriales</span>
+                        "{{ lote.caracteristicas_calidad.perfil_sensorial }}"
+                    </blockquote>
                     {% endif %}
 
                     <!-- Precio y Acción Comercial de Interés (HU-22 / SCRUM-265) -->
-                    <div class="pt-3 border-top d-flex align-items-center justify-content-between mt-auto flex-wrap gap-2">
+                    <div class="cat-card-accion">
                         <div>
                             {% if lote.precio_referencial %}
-                                <div class="small text-muted">Precio orientativo:</div>
-                                <div class="h5 fw-bold text-primary mb-0">${{ lote.precio_referencial }} <small class="fs-6 text-muted">/ kg</small></div>
+                                <div class="cat-precio-label">Precio orientativo:</div>
+                                <div class="cat-precio">${{ lote.precio_referencial }} <small>/ kg</small></div>
                             {% else %}
-                                <span class="badge bg-light text-secondary border">A convenir</span>
+                                <span class="cat-convenir">A convenir</span>
                             {% endif %}
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <a href="{% url 'lote_ficha_digital_web' lote.codigo %}" class="btn btn-outline-secondary btn-sm px-2 fw-medium" title="Consultar Ficha Digital de Trazabilidad">
+                        <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
+                            <a href="{% url 'lote_ficha_digital_web' lote.codigo %}" class="cat-btn-ficha" title="Consultar Ficha Digital de Trazabilidad">
                                 <i class="bi bi-file-earmark-text"></i>
                             </a>
                             {% if rol_actual|tiene_permiso:"manifestaciones_interes.crear" %}
-                            <button type="button" 
-                                    class="btn btn-primary bg-primary btn-sm px-3 fw-semibold btn-abrir-modal-interes" 
+                            <button type="button"
+                                    class="btn btn-pergamo btn-sm px-3 fw-semibold rounded-pill btn-abrir-modal-interes"
                                     id="btn-manifestar-interes-{{ lote.id }}"
-                                    data-bs-toggle="modal" 
+                                    data-bs-toggle="modal"
                                     data-bs-target="#modalManifestarInteres"
                                     data-lote-id="{{ lote.id }}"
                                     data-lote-codigo="{{ lote.codigo }}"
@@ -316,7 +302,7 @@
                                 <i class="bi bi-send-check me-1"></i>Manifestar Interés
                             </button>
                             {% elif not user.is_authenticated %}
-                            <a href="{% url 'login' %}?next={% url 'catalogo' %}" class="btn btn-outline-primary btn-sm px-3 fw-semibold">
+                            <a href="{% url 'login' %}?next={% url 'catalogo' %}" class="btn btn-outline-pergamo btn-sm px-3 fw-semibold rounded-pill">
                                 <i class="bi bi-box-arrow-in-right me-1"></i>Inicia sesión para manifestar interés
                             </a>
                             {% endif %}
@@ -324,53 +310,45 @@
                     </div>
                 </div>
 
-                <div class="card-footer bg-white border-0 py-2 px-4 text-end text-muted small">
-                    <i class="bi bi-shield-check text-success me-1"></i>Trazabilidad verificada en Café Pérgamo
+                <div class="cat-card-pie">
+                    <i class="bi bi-shield-check"></i>Trazabilidad verificada en Café Pérgamo
                 </div>
-            </div>
+            </article>
         </div>
         {% endfor %}
     </div>
     {% else %}
         {% if hay_filtros_activos %}
         <!-- Estado Vacío por Filtros (SCRUM-252 / HU20-ST7) -->
-        <div class="card border-0 shadow-sm rounded-4 p-5 text-center bg-white">
-            <div class="py-4">
-                <div class="d-inline-flex align-items-center justify-content-center bg-warning-subtle text-warning rounded-circle p-4 mb-3" style="width: 80px; height: 80px;">
-                    <i class="bi bi-funnel fs-1"></i>
-                </div>
-                <h4 class="fw-bold text-dark mb-2">No hay lotes que coincidan con los filtros</h4>
-                <p class="text-muted mx-auto mb-4" style="max-width: 560px;">
-                    {{ mensaje_sin_resultados }}
-                </p>
-                <div class="d-flex justify-content-center gap-2 flex-wrap">
-                    <a href="{% url 'catalogo' %}" class="btn btn-primary bg-primary px-4 fw-semibold" id="btn-ver-todos-lotes">
-                        <i class="bi bi-arrow-counterclockwise me-1"></i>Ver todos los lotes disponibles
-                    </a>
-                </div>
+        <div class="cat-vacio">
+            <div class="cat-vacio-icono cat-vacio-icono-filtro"><i class="bi bi-funnel"></i></div>
+            <h4 class="fw-bold mb-2">No hay lotes que coincidan con los filtros</h4>
+            <p class="text-muted mx-auto mb-4" style="max-width: 560px;">
+                {{ mensaje_sin_resultados }}
+            </p>
+            <div class="d-flex justify-content-center gap-2 flex-wrap">
+                <a href="{% url 'catalogo' %}" class="btn btn-pergamo px-4 fw-semibold rounded-pill" id="btn-ver-todos-lotes">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i>Ver todos los lotes disponibles
+                </a>
             </div>
         </div>
         {% else %}
         <!-- Estado Vacío General del Catálogo -->
-        <div class="card border-0 shadow-sm rounded-4 p-5 text-center bg-white">
-            <div class="py-4">
-                <div class="d-inline-flex align-items-center justify-content-center bg-light text-secondary rounded-circle p-4 mb-3" style="width: 80px; height: 80px;">
-                    <i class="bi bi-shop fs-1"></i>
-                </div>
-                <h4 class="fw-bold text-dark mb-2">No hay lotes publicados en este momento</h4>
-                <p class="text-muted mx-auto mb-4" style="max-width: 540px;">
-                    {{ mensaje_catalogo_vacio }}
-                </p>
-                {% if rol_actual|tiene_permiso:"lotes.consultar" %}
-                <a href="{% url 'mis_lotes' %}" class="btn btn-primary bg-primary px-4 fw-semibold">
-                    <i class="bi bi-boxes me-1"></i>Ir a Mis Lotes para Publicar
-                </a>
-                {% elif not user.is_authenticated %}
-                <a href="{% url 'login' %}" class="btn btn-primary bg-primary px-4 fw-semibold">
-                    <i class="bi bi-box-arrow-in-right me-1"></i>Iniciar Sesión como Productor
-                </a>
-                {% endif %}
-            </div>
+        <div class="cat-vacio">
+            <div class="cat-vacio-icono"><i class="bi bi-shop"></i></div>
+            <h4 class="fw-bold mb-2">No hay lotes publicados en este momento</h4>
+            <p class="text-muted mx-auto mb-4" style="max-width: 540px;">
+                {{ mensaje_catalogo_vacio }}
+            </p>
+            {% if rol_actual|tiene_permiso:"lotes.consultar" %}
+            <a href="{% url 'mis_lotes' %}" class="btn btn-pergamo px-4 fw-semibold rounded-pill">
+                <i class="bi bi-boxes me-1"></i>Ir a Mis Lotes para Publicar
+            </a>
+            {% elif not user.is_authenticated %}
+            <a href="{% url 'login' %}" class="btn btn-pergamo px-4 fw-semibold rounded-pill">
+                <i class="bi bi-box-arrow-in-right me-1"></i>Iniciar Sesión como Productor
+            </a>
+            {% endif %}
         </div>
         {% endif %}
     {% endif %}
@@ -408,7 +386,7 @@
                                 </div>
                                 <div class="col-12 border-top pt-2 mt-2">
                                     <span class="text-muted">Precio orientativo:</span>
-                                    <span class="fw-bold text-primary ms-1" id="modalPrecioReferencial">—</span>
+                                    <span class="fw-bold text-pergamo ms-1" id="modalPrecioReferencial">—</span>
                                 </div>
                             </div>
                         </div>
@@ -473,12 +451,12 @@
                             Cancelar
                         </button>
                         {% if user.is_authenticated %}
-                            <button type="submit" class="btn btn-primary bg-primary btn-sm px-4 fw-semibold" id="btnEnviarManifestacion">
+                            <button type="submit" class="btn btn-pergamo btn-sm px-4 fw-semibold" id="btnEnviarManifestacion">
                                 <span class="spinner-border spinner-border-sm me-1 d-none" id="spinnerEnviar" role="status" aria-hidden="true"></span>
                                 <i class="bi bi-send-check me-1" id="iconEnviar"></i> Enviar Manifestación
                             </button>
                         {% else %}
-                            <a href="{% url 'login' %}?next={{ request.get_full_path }}" class="btn btn-primary bg-primary btn-sm px-4 fw-semibold">
+                            <a href="{% url 'login' %}?next={{ request.get_full_path }}" class="btn btn-pergamo btn-sm px-4 fw-semibold">
                                 <i class="bi bi-box-arrow-in-right me-1"></i> Iniciar Sesión para Enviar
                             </a>
                         {% endif %}
@@ -507,14 +485,14 @@
                         </div>
                         <div class="d-flex justify-content-between mb-1">
                             <span class="text-muted">Identificador de Solicitud:</span>
-                            <span class="font-monospace text-primary fw-bold" id="modalExitoId">—</span>
+                            <span class="font-monospace text-pergamo fw-bold" id="modalExitoId">—</span>
                         </div>
                         <div class="d-flex justify-content-between">
                             <span class="text-muted">Estado del Proceso:</span>
                             <span class="badge bg-success">REGISTRADO Y NOTIFICADO</span>
                         </div>
                     </div>
-                    <button type="button" class="btn btn-primary bg-primary px-4 fw-semibold rounded-pill" data-bs-dismiss="modal">
+                    <button type="button" class="btn btn-pergamo px-4 fw-semibold rounded-pill" data-bs-dismiss="modal">
                         <i class="bi bi-check-lg me-1"></i> Entendido
                     </button>
                 </div>
