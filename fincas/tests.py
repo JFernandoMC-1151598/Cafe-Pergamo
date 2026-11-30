@@ -66,6 +66,7 @@ from fincas.models import (
     VentaLote,
 )
 from fincas.services import (
+    listar_manifestaciones_interes_comprador,
     obtener_negociacion_manifestacion,
     registrar_avance_negociacion,
     cambiar_estado_lote,
@@ -9857,7 +9858,12 @@ class TestScrum265InterfazManifestarInteresYCatalogo(TestCase):
     def test_ficha_digital_muestra_boton_y_modal_de_interes_comercial(self):
         """La Ficha Digital pública consolida la sección comercial con botón y modal de interés."""
         url = reverse("lote_ficha_digital_web", kwargs={"codigo": self.lote.codigo})
-        resp = self.client.get(url)
+        # Quien consulta la ficha como comprador/visitante no gestiona lotes: la sección comercial es suya.
+        with patch(
+            "usuarios.templatetags.rbac_tags.usuario_tiene_permiso",
+            side_effect=lambda rol, permiso: permiso != "lotes.consultar",
+        ):
+            resp = self.client.get(url)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="btn-manifestar-interes-ficha"')
         self.assertContains(resp, 'id="modalManifestarInteresFicha"')
@@ -15709,3 +15715,180 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
         self.assertIn("window.print()", content)
         self.assertIn("@media print", content)
         self.assertIn("Exportar / Imprimir", content)
+
+
+class MisInteresesCompradorTests(TestCase):
+    """
+    Panel "Mis intereses" del comprador: lista de solo lectura con las
+    manifestaciones de interés que él envió y el estado de sus negociaciones.
+    Cubre el servicio, la autorización por rol y la privacidad entre compradores.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        municipio, _ = Municipio.objects.get_or_create(
+            codigo="MUN-INT",
+            defaults={"nombre": "Toledo INT", "departamento": "Norte de Santander", "activo": True},
+        )
+        self.productor_id = uuid.uuid4()
+        self.comprador_id = uuid.uuid4()
+        self.otro_comprador_id = uuid.uuid4()
+        finca = Finca.objects.create(
+            nombre="Finca Intereses", productor_id=self.productor_id, municipio=municipio, vereda="La Palma", activo=True
+        )
+        variedad = VariedadCafe.objects.create(nombre="Castillo INT", especie=VariedadCafe.Especie.ARABICA, activo=True)
+        proceso = ProcesoBeneficio.objects.create(codigo="LAVADO_INT", nombre="Lavado INT", activo=True)
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=variedad, fecha_cosecha="2026-08-10",
+            cantidad_total=Decimal("1200.00"), cantidad_disponible=Decimal("600.00"), activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-INT-001", cosecha=cosecha, proceso_beneficio=proceso,
+            cantidad=Decimal("350.00"), precio_referencial=Decimal("18500.00"),
+            publicado_en_catalogo=True, activo=True,
+        )
+        self.url = reverse("mis_intereses")
+
+    def _interes(self, comprador_id, **extra):
+        datos = {"lote": self.lote, "comprador_id": comprador_id, "cantidad_kg": Decimal("100.00")}
+        datos.update(extra)
+        return ManifestacionInteres.objects.create(**datos)
+
+    # ------------------------------- servicio -------------------------------
+    def test_servicio_devuelve_solo_los_intereses_del_comprador(self):
+        propio = self._interes(self.comprador_id)
+        self._interes(self.otro_comprador_id)
+        filas = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)
+        self.assertEqual([f["manifestacion"].pk for f in filas], [propio.pk])
+
+    def test_servicio_sin_comprador_devuelve_lista_vacia(self):
+        self._interes(self.comprador_id)
+        self.assertEqual(listar_manifestaciones_interes_comprador(comprador_id=None), [])
+
+    def test_sin_negociacion_el_estado_es_enviada(self):
+        self._interes(self.comprador_id)
+        fila = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)[0]
+        self.assertEqual(fila["estado"], "ENVIADA")
+        self.assertIsNone(fila["negociacion"])
+        self.assertFalse(fila["cerrada"])
+
+    def test_con_avances_refleja_estado_y_ultimo_avance(self):
+        manifestacion = self._interes(self.comprador_id)
+        registrar_avance_negociacion(
+            manifestacion_id=manifestacion.pk, productor_id=self.productor_id,
+            cantidad_kg="100.00", precio_por_kg="18000.00",
+        )
+        registrar_avance_negociacion(
+            manifestacion_id=manifestacion.pk, productor_id=self.productor_id,
+            cantidad_kg="120.00", precio_por_kg="18300.00",
+        )
+        fila = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)[0]
+        self.assertEqual(fila["estado"], "EN_NEGOCIACION")
+        self.assertEqual(fila["total_avances"], 2)
+        self.assertEqual(fila["ultimo_avance"].precio_por_kg, Decimal("18300.00"))
+        self.assertFalse(fila["cerrada"])
+
+    def test_una_negociacion_aceptada_queda_cerrada_con_precio_acordado(self):
+        manifestacion = self._interes(self.comprador_id)
+        registrar_avance_negociacion(
+            manifestacion_id=manifestacion.pk, productor_id=self.productor_id,
+            estado="ACEPTADA", cantidad_kg="100.00", precio_por_kg="18000.00",
+        )
+        fila = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)[0]
+        self.assertEqual(fila["estado"], "ACEPTADA")
+        self.assertTrue(fila["cerrada"])
+        self.assertEqual(fila["precio_acordado_por_kg"], Decimal("18000.00"))
+
+    # --------------------------------- vista ---------------------------------
+    def test_el_comprador_ve_su_panel_y_no_el_de_otros(self):
+        self._interes(self.comprador_id, mensaje="Quiero este lote")
+        otro_lote = Lote.objects.create(
+            codigo="LOTE-INT-AJENO", cosecha=self.lote.cosecha, cantidad=Decimal("50.00"),
+            publicado_en_catalogo=True, activo=True,
+        )
+        ManifestacionInteres.objects.create(lote=otro_lote, comprador_id=self.otro_comprador_id)
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "LOTE-INT-001")
+        self.assertContains(resp, "Quiero este lote")
+        self.assertNotContains(resp, "LOTE-INT-AJENO")
+
+    def test_sin_intereses_muestra_el_estado_vacio(self):
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(self.url)
+        self.assertContains(resp, "Todavía no has manifestado interés")
+
+    def test_el_panel_es_de_solo_lectura_sin_formularios_de_negociacion(self):
+        manifestacion = self._interes(self.comprador_id)
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(self.url)
+        self.assertNotContains(resp, reverse("manifestacion_interes_negociacion", kwargs={"pk": manifestacion.pk}))
+        self.assertNotContains(resp, "Registrar avance")
+
+    def test_el_productor_no_entra_al_panel_del_comprador(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        resp = self.client.get(self.url)
+        self.assertNotEqual(resp.status_code, 200)
+
+    def test_un_visitante_sin_sesion_no_entra(self):
+        resp = self.client.get(self.url)
+        self.assertNotEqual(resp.status_code, 200)
+
+    # ---------------------------------- menú ----------------------------------
+    def test_el_menu_del_comprador_muestra_mis_intereses_y_oculta_catalogos_maestros(self):
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(reverse("catalogo"))
+        self.assertContains(resp, "Mis intereses")
+        self.assertNotContains(resp, reverse("administrar_trazabilidad"))
+
+
+class FichaDigitalPorRolTests(TestCase):
+    """La ficha digital es compartida: cada rol ve la navegación y la sección comercial que le corresponde."""
+
+    def setUp(self):
+        self.client = Client()
+        municipio, _ = Municipio.objects.get_or_create(
+            codigo="MUN-FRL",
+            defaults={"nombre": "Toledo FRL", "departamento": "Norte de Santander", "activo": True},
+        )
+        self.productor_id = uuid.uuid4()
+        finca = Finca.objects.create(
+            nombre="Finca Roles", productor_id=self.productor_id, municipio=municipio, vereda="La Palma", activo=True
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca, fecha_cosecha="2026-08-10",
+            cantidad_total=Decimal("500.00"), cantidad_disponible=Decimal("300.00"), activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-ROLES-1", cosecha=cosecha, cantidad=Decimal("200.00"),
+            precio_referencial=Decimal("18500.00"), publicado_en_catalogo=True, activo=True,
+        )
+        self.url = reverse("lote_ficha_digital_web", kwargs={"codigo": self.lote.codigo})
+
+    def test_el_comprador_vuelve_al_catalogo_y_ve_manifestar_interes(self):
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR")
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Volver al catálogo")
+        self.assertNotContains(resp, "Volver a Lotes")
+        self.assertNotContains(resp, reverse("mis_lotes"))
+        self.assertContains(resp, 'id="btn-manifestar-interes-ficha"')
+        self.assertContains(resp, reverse("mis_intereses"))
+
+    def test_el_productor_ve_gestion_y_no_el_boton_de_comprar(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Volver a Lotes")
+        self.assertContains(resp, "Ver interesados")
+        self.assertContains(resp, reverse("lote_detalle", kwargs={"pk": self.lote.pk}))
+        self.assertNotContains(resp, 'id="btn-manifestar-interes-ficha"')
+        self.assertNotContains(resp, "Interesado en adquirir")
+
+    def test_el_visitante_sin_sesion_ve_la_ficha_comercial_con_el_catalogo(self):
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Volver al catálogo")
+        self.assertContains(resp, 'id="btn-manifestar-interes-ficha"')
+        self.assertNotContains(resp, reverse("mis_lotes"))

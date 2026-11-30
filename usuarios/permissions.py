@@ -76,7 +76,8 @@ _MATRIZ_RBAC_FALLBACK = {
     },
     "COMPRADOR": {
         "catalogo.ver_publico", "catalogos_maestros.consultar", "ficha_digital.ver_publica",
-        "manifestaciones_interes.crear", "perfil.editar_propio", "perfil.ver_propio",
+        "manifestaciones_interes.consultar_propias", "manifestaciones_interes.crear",
+        "perfil.editar_propio", "perfil.ver_propio",
     },
     "CONSULTA_PUBLICA": {
         "catalogo.ver_publico", "catalogos_maestros.consultar", "ficha_digital.ver_publica",

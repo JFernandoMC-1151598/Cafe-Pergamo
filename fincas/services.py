@@ -3375,6 +3375,66 @@ def obtener_negociacion_manifestacion(*, manifestacion_id: Any, productor_id: An
     }
 
 
+def listar_manifestaciones_interes_comprador(*, comprador_id) -> list:
+    """
+    Panel "Mis intereses" del comprador: las manifestaciones de interés que
+    el propio comprador envió, más recientes primero, cada una con el estado
+    de la negociación que abrió el productor (si la hay) y su último avance.
+
+    Es de solo lectura y SIEMPRE filtra por `comprador_id`: un comprador
+    nunca ve las manifestaciones de otro. Si no hay comprador identificado
+    devuelve una lista vacía.
+
+    Cada elemento es un dict con: manifestacion, lote, negociacion (o None),
+    ultimo_avance (o None), estado (código), estado_display, cerrada,
+    precio_acordado_por_kg (o None).
+    """
+    if not comprador_id:
+        return []
+
+    manifestaciones = (
+        ManifestacionInteres.objects.select_related(
+            "lote", "lote__cosecha__finca", "lote__cosecha__finca__municipio"
+        )
+        .filter(comprador_id=comprador_id)
+        .prefetch_related(
+            Prefetch(
+                "negociaciones",
+                queryset=NegociacionLote.objects.order_by("-creado_en", "-id").prefetch_related(
+                    Prefetch("avances", queryset=AvanceNegociacion.objects.order_by("-creado_en", "-id"))
+                ),
+            )
+        )
+        .order_by("-creado_en", "-id")
+    )
+
+    filas = []
+    for manifestacion in manifestaciones:
+        negociaciones = list(manifestacion.negociaciones.all())
+        negociacion = negociaciones[0] if negociaciones else None
+        avances = list(negociacion.avances.all()) if negociacion else []
+        if negociacion:
+            estado = negociacion.estado
+            estado_display = negociacion.get_estado_display()
+        else:
+            estado = "ENVIADA"
+            estado_display = "Enviada"
+        filas.append(
+            {
+                "manifestacion": manifestacion,
+                "lote": manifestacion.lote,
+                "negociacion": negociacion,
+                "ultimo_avance": avances[0] if avances else None,
+                "total_avances": len(avances),
+                "estado": estado,
+                "estado_display": estado_display,
+                "cerrada": negociacion is not None and negociacion.estado in ESTADOS_NEGOCIACION_CERRADOS,
+                "precio_acordado_por_kg": negociacion.precio_acordado_por_kg if negociacion else None,
+            }
+        )
+    return filas
+
+
 # ==============================================================================
 # SERVICIOS DE COMERCIALIZACIÓN Y CIERRE DE VENTA (HU-24 / SCRUM-233)
 # Subtarea: SCRUM-278 / HU24-ST5: Modelo VentaLote y servicio base de persistencia.

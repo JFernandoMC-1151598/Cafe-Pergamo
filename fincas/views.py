@@ -102,6 +102,7 @@ from .services import (
     obtener_ficha_consolidada_lote,
     publicar_lote_en_catalogo,
     reactivar_municipio,
+    listar_manifestaciones_interes_comprador,
     listar_manifestaciones_interes_productor,
     marcar_manifestacion_interes_vista,
     registrar_auditoria_ficha_digital,
@@ -1374,6 +1375,32 @@ def manifestaciones_interes_productor_view(request):
         request,
         "fincas/manifestaciones_interes.html",
         {"manifestaciones": manifestaciones},
+    )
+
+
+@permiso_requerido_sesion("manifestaciones_interes.consultar_propias")
+def mis_intereses_comprador_view(request):
+    """
+    Panel "Mis intereses" del comprador: las manifestaciones de interés que
+    él mismo envió y cómo van las negociaciones que abrió el productor
+    (HU-22 / HU-23, vista de solo lectura del lado del comprador).
+
+    Solo muestra lo suyo: el servicio filtra por el comprador de la sesión.
+    """
+    comprador_id = _resolver_productor_id(request)
+    if not comprador_id:
+        messages.error(request, "Debe iniciar sesión con su cuenta de comprador para ver sus intereses.")
+        return redirect(f"{reverse('login')}?next={request.path}")
+
+    intereses = listar_manifestaciones_interes_comprador(comprador_id=comprador_id)
+    return render(
+        request,
+        "fincas/mis_intereses.html",
+        {
+            "intereses": intereses,
+            "total_en_curso": sum(1 for i in intereses if not i["cerrada"]),
+            "total_aceptadas": sum(1 for i in intereses if i["estado"] == "ACEPTADA"),
+        },
     )
 
 
