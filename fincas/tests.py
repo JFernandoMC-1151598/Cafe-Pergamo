@@ -186,6 +186,53 @@ def _asociacion_de_todos():
 
 
 
+def _lotes_publicados(cls):
+    """
+    Decorador para pruebas de ficha/QR que consultan lotes como un tercero: tras el `setUp` de la clase
+    publica en el catálogo todos los lotes creados. Un tercero (otro usuario, un comprador, un anónimo)
+    solo accede por QR a lotes publicados; el dueño, el administrador y la asociación afiliada no lo necesitan.
+    """
+    setup_original = cls.setUp
+
+    def setUp(self):
+        setup_original(self)
+        Lote.objects.update(publicado_en_catalogo=True)
+
+    cls.setUp = setUp
+    return cls
+
+
+def _consulta_como_dueno(atributo_productor):
+    """
+    Decorador para pruebas que crean lotes dentro del propio test: tras el `setUp` inicia sesión como
+    el productor dueño (el dueño siempre accede a la ficha de su lote, publicado o no).
+    """
+    def aplicar(cls):
+        setup_original = cls.setUp
+
+        def setUp(self):
+            setup_original(self)
+            _iniciar_sesion_productor(self.client, usuario_id=getattr(self, atributo_productor))
+
+        cls.setUp = setUp
+        return cls
+
+    return aplicar
+
+
+def _iniciar_sesion_asociacion_de(client, *productores):
+    """
+    Inicia sesión como una asociación nueva afiliada solo a los productores indicados.
+    El dashboard es exclusivo de la asociación y el administrador: estas pruebas lo consultan
+    como asociación con ese grupo de productores.
+    """
+    asociacion_id = uuid.uuid4()
+    for productor_id in productores:
+        AfiliacionAsociacion.objects.get_or_create(asociacion_id=asociacion_id, productor_id=productor_id)
+    _iniciar_sesion_con_rol(client, "ASOCIACION", usuario_id=asociacion_id)
+    return asociacion_id
+
+
 def _iniciar_sesion_productor(client, usuario_id=None):
     """Atajo de `_iniciar_sesion_con_rol` para el rol PRODUCTOR."""
     return _iniciar_sesion_con_rol(client, "PRODUCTOR", usuario_id=usuario_id)
@@ -3834,6 +3881,7 @@ class HU16HistorialEstadoComercialTests(TestCase):
         )
 
 
+@_lotes_publicados
 class HU16EstadoComercialApiTests(TestCase):
     """Pruebas del endpoint de consulta de estado comercial de HU16-ST5."""
 
@@ -6461,6 +6509,7 @@ class ReglasRegistroEtapasHU14ST3ST4Tests(TestCase):
         self.assertEqual(EtapaBeneficio.objects.count(), 1)
 
 
+@_lotes_publicados
 class FichaDigitalStructureTests(TestCase):
     """
     Pruebas unitarias para HU17-ST4 (SCRUM-169): Definir la estructura y campos de la ficha digital.
@@ -6684,6 +6733,7 @@ class FichaDigitalStructureTests(TestCase):
 # =============================================================================
 
 
+@_lotes_publicados
 class FichaDigitalAPITests(TestCase):
     """
     Pruebas de integración para el endpoint REST GET /fincas/api/lotes/<codigo>/ficha/ (HU-17 / SCRUM-167).
@@ -6805,6 +6855,7 @@ class FichaDigitalAPITests(TestCase):
 # =============================================================================
 
 
+@_lotes_publicados
 class FichaDigitalWebTests(TestCase):
     """
     Pruebas de la interfaz web para la Ficha Digital Consolidada por Lote (HU-17 / SCRUM-168).
@@ -6909,6 +6960,7 @@ class FichaDigitalWebTests(TestCase):
 # SUITE HU-17 (SCRUM-171): VALIDACIÓN DE CONSISTENCIA Y COMPLETITUD DE DATOS
 # ==============================================================================
 
+@_lotes_publicados
 class FichaDigitalConsistenciaCompletitudTests(TestCase):
     """
     Pruebas automatizadas para HU17-ST6 (SCRUM-171): Validar la consistencia y
@@ -7127,6 +7179,7 @@ class FichaDigitalConsistenciaCompletitudTests(TestCase):
 # SUITE HU-17 (SCRUM-172): AUDITORÍA Y BITÁCORA DE LA FICHA DIGITAL
 # ==============================================================================
 
+@_lotes_publicados
 class FichaDigitalAuditoriaTests(TestCase):
     """
     Pruebas automatizadas para HU17-ST7 (SCRUM-172): Registrar auditoría de
@@ -7265,6 +7318,7 @@ class FichaDigitalAuditoriaTests(TestCase):
 # SUITE HU-17 (SCRUM-173): PRUEBAS INTEGRALES DE GENERACIÓN Y ACTUALIZACIÓN (E2E)
 # ==============================================================================
 
+@_consulta_como_dueno("productor_uuid")
 class FichaDigitalGeneracionActualizacionE2ETests(TestCase):
     """
     Pruebas integrales de punta a punta (E2E) para HU17-ST8 (SCRUM-173):
@@ -8416,6 +8470,7 @@ class CodigoQRGeneracionAutomaticaTests(TestCase):
 # SUITE HU-18 (SCRUM-177): CONSULTA DE FICHA DIGITAL DESDE EL QR (ST3)
 # ==============================================================================
 
+@_lotes_publicados
 class CodigoQRConsultaFichaTests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST3 (SCRUM-177):
@@ -8621,6 +8676,7 @@ class CodigoQRConsultaFichaTests(TestCase):
         self.assertIn("error", resp_inactivo.json())
 
 
+@_lotes_publicados
 class CodigoQRControlVisibilidadTests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST4 (SCRUM-178):
@@ -9058,6 +9114,7 @@ class CodigoQRVisualizacionGestionTests(TestCase):
         self.assertContains(response, "QR-LOTGESTIONQR01")
 
 
+@_lotes_publicados
 class CodigoQRDescargaImpresionTests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST7 (SCRUM-180):
@@ -9267,6 +9324,7 @@ class CodigoQRDescargaImpresionTests(TestCase):
         self.assertContains(resp_detalle, reverse("lote_qr_imprimir", kwargs={"pk": self.lote.pk}))
 
 
+@_lotes_publicados
 class CodigoQRCertificacionUnicidadE2ETests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST8 (SCRUM-181):
@@ -15064,16 +15122,21 @@ class TestScrum287EndpointApiIndicadoresDashboard(_DashboardBackendTestBase):
         self.assertIn("top_fincas", data)
         self.assertIn("distribucion_regional", data)
 
-    def test_api_dashboard_productor_200_ok_con_aislamiento(self):
-        """
-        Usuario con rol PRODUCTOR recibe 200 OK con sus datos aislados.
-        """
+    def test_api_dashboard_productor_403_forbidden(self):
+        """El dashboard no es para el productor: la API le responde 403 aunque tenga sesión válida."""
         self._autenticar(self.productor_id, rol="PRODUCTOR")
         resp = self.client.get(self.url_dashboard)
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 403)
 
+    def test_api_dashboard_asociacion_solo_ve_el_grupo_afiliado(self):
+        """La asociación recibe 200 con los datos de sus productores afiliados."""
+        self._autenticar(uuid.uuid4(), rol="ASOCIACION")
+        asociacion_id = uuid.UUID(self.client.session["usuario_id"])
+        AfiliacionAsociacion.objects.create(asociacion_id=asociacion_id, productor_id=self.productor_id)
+        resp = self.client.get(self.url_dashboard)
+        self.assertEqual(resp.status_code, 200)
         data = resp.data
-        self.assertFalse(data["es_asociacion_o_admin"])
+        self.assertTrue(data["es_asociacion_o_admin"])
         self.assertEqual(data["resumen_general"]["total_lotes"], 1)
         self.assertEqual(data["indicadores_comercializacion"]["volumen_total_producido_kg"], 600.0)
 
@@ -15104,8 +15167,14 @@ class TestScrum287EndpointApiIndicadoresDashboard(_DashboardBackendTestBase):
     def test_api_opciones_filtro_exitoso_200_ok(self):
         """
         Petición autenticada a /api/v1/indicadores/opciones-filtro/ responde 200 OK con catálogos.
+        El productor no tiene acceso a estas opciones (403).
         """
         self._autenticar(self.productor_id, rol="PRODUCTOR")
+        self.assertEqual(self.client.get(self.url_opciones).status_code, 403)
+        self._autenticar(uuid.uuid4(), rol="ASOCIACION")
+        AfiliacionAsociacion.objects.create(
+            asociacion_id=uuid.UUID(self.client.session["usuario_id"]), productor_id=self.productor_id
+        )
         resp = self.client.get(self.url_opciones)
         self.assertEqual(resp.status_code, 200)
 
@@ -15182,9 +15251,14 @@ class TestScrum285InterfazDashboardWeb(TestCase):
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 403)
 
-    def test_acceso_productor_exitoso_renderiza_template_y_kpis(self):
-        """Productor autenticado recibe HTTP 200, plantilla adecuada y tarjetas KPI del contexto."""
+    def test_el_productor_no_accede_al_dashboard(self):
+        """El dashboard es exclusivo de asociación y administrador: el productor recibe 403."""
         _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        self.assertEqual(self.client.get(self.url_dashboard_web).status_code, 403)
+
+    def test_acceso_asociacion_exitoso_renderiza_template_y_kpis(self):
+        """La asociación autenticada recibe HTTP 200, plantilla adecuada y tarjetas KPI del contexto."""
+        _iniciar_sesion_asociacion_de(self.client, self.productor_id)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
         self.assertTemplateUsed(resp, "fincas/dashboard_indicadores.html")
@@ -15233,12 +15307,19 @@ class TestScrum285InterfazDashboardWeb(TestCase):
         self.assertEqual(resp_vacio.status_code, 200)
         self.assertEqual(resp_vacio.context["metricas"]["resumen_general"]["total_lotes"], 0)
 
-    def test_navbar_contiene_enlace_dashboard_para_roles_autorizados(self):
-        """El navbar en base.html incluye el enlace directo al Dashboard para roles autorizados."""
-        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+    def test_navbar_contiene_enlace_dashboard_solo_para_roles_autorizados(self):
+        """El navbar muestra el enlace al Dashboard a la asociación y no al productor ni al comprador."""
+        _iniciar_sesion_asociacion_de(self.client, self.productor_id)
         resp = self.client.get(reverse("home"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, reverse("dashboard_indicadores"))
+        for iniciar in (_iniciar_sesion_productor, _iniciar_sesion_comprador):
+            with self.subTest(rol=iniciar.__name__):
+                self.client.logout()
+                iniciar(self.client)
+                resp = self.client.get(reverse("home"))
+                self.assertEqual(resp.status_code, 200)
+                self.assertNotContains(resp, reverse("dashboard_indicadores"))
 
 
 class TestScrum289SuiteIntegralPruebasQAIndicadores(_DashboardBackendTestBase):
@@ -15364,19 +15445,18 @@ class TestScrum289SuiteIntegralPruebasQAIndicadores(_DashboardBackendTestBase):
         Certifica que el Productor A no acceda a información del Productor B,
         y que la Asociación obtenga el consolidado macro de ambos municipios.
         """
-        # Productor A consulta
-        _iniciar_sesion_productor(self.client, usuario_id=self.productor_a)
+        # Los productores no acceden al dashboard (ni por API ni por la web)
+        for productor in (self.productor_a, self.productor_b):
+            _iniciar_sesion_productor(self.client, usuario_id=productor)
+            self.assertEqual(self.client.get(self.url_dashboard_api).status_code, 403)
+            self.assertEqual(self.client.get(self.url_dashboard_web).status_code, 403)
+
+        # Una asociación con un solo productor afiliado no ve al otro
+        _iniciar_sesion_asociacion_de(self.client, self.productor_a)
         resp_a = self.client.get(self.url_dashboard_api)
         self.assertEqual(resp_a.status_code, 200)
         self.assertEqual(resp_a.data["resumen_general"]["total_lotes"], 1)
         self.assertEqual(resp_a.data["indicadores_comercializacion"]["volumen_total_producido_kg"], 1000.0)
-
-        # Productor B consulta
-        _iniciar_sesion_productor(self.client, usuario_id=self.productor_b)
-        resp_b = self.client.get(self.url_dashboard_api)
-        self.assertEqual(resp_b.status_code, 200)
-        self.assertEqual(resp_b.data["resumen_general"]["total_lotes"], 1)
-        self.assertEqual(resp_b.data["indicadores_comercializacion"]["volumen_total_producido_kg"], 500.0)
 
         # Asociación consulta
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_a)
@@ -15561,15 +15641,18 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
         self.assertIn("Toledo", content)
         self.assertIn("Labateca", content)
 
-    def test_cp_hu26_02_aislamiento_multi_inquilino_productor(self):
-        """CP-HU26-02: Productor solo ve sus lotes propios y no la producción ajena."""
+    def test_cp_hu26_02_aislamiento_multi_inquilino_asociacion(self):
+        """CP-HU26-02: el productor no ve el dashboard; la asociación solo ve a sus afiliados."""
         _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        self.assertEqual(self.client.get(self.url_dashboard_web).status_code, 403)
+
+        _iniciar_sesion_asociacion_de(self.client, self.productor_1)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
 
         metricas = resp.context["metricas"]
-        self.assertFalse(metricas["es_asociacion_o_admin"])
-        # Productor 1 solo tiene el Lote 1 (1200 kg), no debe sumar los 800 kg de Productor 2
+        self.assertTrue(metricas["es_asociacion_o_admin"])
+        # Solo el Lote 1 (1200 kg) del productor afiliado, no los 800 kg del Productor 2
         self.assertEqual(metricas["resumen_general"]["total_lotes"], 1)
         self.assertEqual(metricas["indicadores_comercializacion"]["volumen_total_producido_kg"], 1200.0)
 
@@ -15586,7 +15669,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
 
     def test_cp_hu26_04_calculo_exacto_completitud_tecnica_y_calidad_sca(self):
         """CP-HU26-04: Validación matemática de completitud 100% y puntaje de catación SCA."""
-        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        _iniciar_sesion_asociacion_de(self.client, self.productor_1)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
 
@@ -15598,7 +15681,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
 
     def test_cp_hu26_05_renderizado_graficos_chartjs_y_datos_script(self):
         """CP-HU26-05: El DOM contiene los lienzos Chart.js y el tag json_script con el DTO."""
-        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        _iniciar_sesion_asociacion_de(self.client, self.productor_1)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
 
@@ -15638,7 +15721,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
 
     def test_cp_hu26_08_soporte_impresion_y_exportacion_reporte(self):
         """CP-HU26-08: Verificación de presencia del botón y estilos de exportación/impresión."""
-        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        _iniciar_sesion_asociacion_de(self.client, self.productor_1)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
 
@@ -15651,7 +15734,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
         """Verifica total_cosechas, volumen_disponible_kg, SCA regional, embudo/select en HTML y top_fincas > 15."""
         from fincas.services import obtener_metricas_dashboard
 
-        # Negociación aceptada para verificar embudo en vista productor
+        # Negociación solicitada para verificar el embudo en la vista de la asociación
         NegociacionLote.objects.create(
             lote=self.lote_1,
             comprador_id=self.comprador,
@@ -15697,12 +15780,14 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
         self.assertEqual(regional_por_mun["Toledo"]["puntaje_sca_promedio"], 89.0)
         self.assertEqual(regional_por_mun["Labateca"]["puntaje_sca_promedio"], 0.0)
 
-        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        _iniciar_sesion_asociacion_de(self.client, self.productor_1)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
         self.assertIn('<option value="DISPONIBLE"', html)
-        self.assertIn('<span class="h4 fw-bold pg-texto-marca" id="embudoSolicitadas">1</span>', html)
+        # El embudo de negociaciones se calcula para el grupo afiliado (la vista de asociación no pinta ese bloque).
+        embudo = resp.context["metricas"]["indicadores_comercializacion"]["embudo_negociaciones"]
+        self.assertEqual(embudo["solicitadas"], 1)
         self.assertIn('<span id="kpiTotalCosechas">17</span>', html)
 
 

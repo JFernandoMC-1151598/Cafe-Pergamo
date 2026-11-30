@@ -219,3 +219,30 @@ class InterfazSinOpcionesDeProductorTests(_EntornoAsociacion):
         self.assertNotContains(resp, 'id="btn-manifestar-interes-ficha"')
         self.assertNotContains(resp, "Gestionar lote")
         self.assertNotContains(resp, "Volver a Lotes")
+
+
+class DashboardSoloAsociacionYAdminTests(_EntornoAsociacion):
+    """El dashboard no lo ven productor ni comprador, aunque la tabla de permisos todavía se lo conceda."""
+
+    def test_productor_y_comprador_reciben_403_en_web_y_api_aunque_el_permiso_este_concedido(self):
+        from unittest.mock import patch
+        for rol in ("PRODUCTOR", "COMPRADOR", "OPERARIO_CAMPO", "CONSULTA_PUBLICA"):
+            with self.subTest(rol=rol), patch(
+                "fincas.views.usuarios_permissions.usuario_tiene_permiso", return_value=True
+            ):
+                self.client.logout()
+                _iniciar_sesion_con_rol(self.client, rol, usuario_id=self.prod_a)
+                self.assertEqual(self.client.get(reverse("dashboard_indicadores")).status_code, 403)
+                self.assertEqual(self.client.get(reverse("api_dashboard_indicadores")).status_code, 403)
+                self.assertEqual(self.client.get(reverse("api_v1_opciones_filtro_dashboard")).status_code, 403)
+
+    def test_la_asociacion_y_el_administrador_si_entran(self):
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.asociacion)
+        self.assertEqual(self.client.get(reverse("dashboard_indicadores")).status_code, 200)
+        self.client.logout()
+        _iniciar_sesion_con_rol(self.client, "ADMINISTRADOR", usuario_id=uuid.uuid4())
+        self.assertEqual(self.client.get(reverse("dashboard_indicadores")).status_code, 200)
+
+    def test_la_matriz_de_respaldo_ya_no_da_el_dashboard_al_productor(self):
+        self.assertFalse(usuario_tiene_permiso("PRODUCTOR", "indicadores.ver_dashboard"))
+        self.assertTrue(usuario_tiene_permiso("ASOCIACION", "indicadores.ver_dashboard"))

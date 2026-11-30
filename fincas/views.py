@@ -1078,7 +1078,7 @@ def api_consultar_lote_view(request, pk):
             status=status.HTTP_404_NOT_FOUND,
         )
 
-    acceso = evaluar_acceso_lote(lote, _resolver_productor_id(request))
+    acceso = evaluar_acceso_lote(lote, _resolver_productor_id(request), rol=_resolver_rol_codigo(request))
     if not acceso["permitido"]:
         if acceso["status"] == 404:
             return Response({"error": "El lote indicado no existe."}, status=status.HTTP_404_NOT_FOUND)
@@ -1542,7 +1542,7 @@ def api_consultar_ficha_digital_view(request, codigo=None):
     lote_obj = _lote_para_acceso(ficha_data["id"])
     if lote_obj is None:
         return Response({"error": "Lote no encontrado"}, status=status.HTTP_404_NOT_FOUND)
-    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request), rol=_resolver_rol_codigo(request))
     if not acceso["permitido"]:
         _auditar_consulta_lote(
             lote=lote_obj,
@@ -1616,7 +1616,7 @@ def ficha_digital_web_view(request, codigo=None):
     if lote_obj is None:
         return render(request, "fincas/ficha_digital_error.html", {"codigo": codigo_limpio}, status=404)
 
-    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request), rol=_resolver_rol_codigo(request))
     if not acceso["permitido"]:
         _auditar_consulta_lote(
             lote=lote_obj,
@@ -1696,7 +1696,7 @@ def escanear_qr_web_view(request, identificador=None):
         )
 
     # Control de acceso y visibilidad del QR (HU18-ST4 / SCRUM-178)
-    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request), rol=_resolver_rol_codigo(request))
     es_propietario = acceso["es_propietario"]
     if not acceso["permitido"]:
         _auditar_consulta_lote(
@@ -1792,7 +1792,7 @@ def api_consultar_ficha_desde_qr_view(request, identificador=None):
         )
 
     # Control de acceso y visibilidad del QR (HU18-ST4 / SCRUM-178)
-    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request), rol=_resolver_rol_codigo(request))
     es_propietario = acceso["es_propietario"]
     if not acceso["permitido"]:
         _auditar_consulta_lote(
@@ -1993,7 +1993,7 @@ def descargar_qr_lote_view(request, pk=None, identificador=None):
     else:
         raise Http404("Parámetros insuficientes para resolver el código QR.")
 
-    acceso = evaluar_acceso_lote(lote, productor_id)
+    acceso = evaluar_acceso_lote(lote, productor_id, rol=_resolver_rol_codigo(request))
     if not acceso["permitido"]:
         if acceso["status"] == 404:
             raise Http404("Código QR no encontrado.")
@@ -2033,7 +2033,7 @@ def imprimir_etiqueta_qr_view(request, pk):
             raise Http404("Código QR no encontrado.")
         qr = sincronizar_o_generar_qr_lote(lote)
 
-    acceso = evaluar_acceso_lote(lote, productor_id)
+    acceso = evaluar_acceso_lote(lote, productor_id, rol=_resolver_rol_codigo(request))
     es_propietario = acceso["es_propietario"]
     if not acceso["permitido"]:
         if acceso["status"] == 404:
@@ -3044,13 +3044,18 @@ def _resolver_rol_usuario_request(request) -> str:
     return ""
 
 
+# El dashboard analítico es solo para la asociación y el administrador. El productor y el comprador
+# no lo ven aunque la tabla de permisos (Supabase) todavía se lo conceda: el rol se exige aquí también.
+_ROLES_CON_DASHBOARD = ("ADMINISTRADOR", "SUPERADMIN", "ASOCIACION")
+
+
 def _verificar_permiso_dashboard(rol_actual: str) -> bool:
     """
-    Verifica si el rol cuenta con el permiso 'indicadores.ver_dashboard'.
-    Maneja excepciones de base de datos en entornos de prueba con fallback
-    a los roles autorizados canónicos: ADMINISTRADOR, ASOCIACION y PRODUCTOR.
+    Autoriza el acceso al dashboard: solo ADMINISTRADOR y ASOCIACION, y esta última además debe tener
+    el permiso 'indicadores.ver_dashboard'. Cualquier otro rol (productor, comprador, operario,
+    consulta pública) queda fuera sin importar lo que diga la tabla de permisos.
     """
-    if not rol_actual:
+    if not rol_actual or rol_actual not in _ROLES_CON_DASHBOARD:
         return False
     if rol_actual in ("ADMINISTRADOR", "SUPERADMIN"):
         return True
@@ -3058,7 +3063,7 @@ def _verificar_permiso_dashboard(rol_actual: str) -> bool:
         return bool(usuarios_permissions.usuario_tiene_permiso(rol_actual, "indicadores.ver_dashboard"))
     except Exception:
         # Fallback para SQLite / entornos donde la tabla Supabase rol_permisos no esté migrada
-        return rol_actual in ("ADMINISTRADOR", "ASOCIACION", "PRODUCTOR")
+        return True
 
 
 @api_view(["GET"])
