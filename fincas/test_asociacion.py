@@ -4,17 +4,13 @@ productores afiliados, y su interfaz no ofrece acciones que son de los productor
 """
 import uuid
 from decimal import Decimal
-from types import SimpleNamespace
-from unittest.mock import patch
 
-from django.core.exceptions import ValidationError
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from .models import AfiliacionAsociacion, Cosecha, Finca, Lote, Municipio
+from .models import AfiliacionAsociacion, Cosecha, Finca, InvitacionAsociacion, Lote, Municipio
 from .reportes import obtener_datos_reporte_lotes
 from .services import (
-    afiliar_productor_a_asociacion,
     ids_productores_afiliados,
     obtener_metricas_dashboard,
     obtener_opciones_filtro_dashboard,
@@ -22,10 +18,6 @@ from .services import (
 )
 from .tests import _iniciar_sesion_con_rol, _iniciar_sesion_productor
 from usuarios.permissions import usuario_tiene_permiso
-
-
-def _perfil(rol="PRODUCTOR", activo=True, pid=None):
-    return SimpleNamespace(id=pid or uuid.uuid4(), rol=SimpleNamespace(codigo=rol), activo=activo)
 
 
 class _EntornoAsociacion(TestCase):
@@ -115,38 +107,13 @@ class ReportesSoloConAfiliadosTests(_EntornoAsociacion):
         self.assertEqual(len(self._codigos("ADMINISTRADOR", None)), 3)
 
 
-class AfiliarProductorTests(_EntornoAsociacion):
-    def test_afilia_a_un_productor_activo_por_correo(self):
-        nuevo = _perfil()
-        with patch("fincas.services.resolver_usuario_por_correo", return_value=nuevo):
-            afiliar_productor_a_asociacion(asociacion_id=self.asociacion, correo_productor="n@x.co")
-        self.assertIn(nuevo.id, ids_productores_afiliados(self.asociacion))
-
-    def test_reafilia_a_quien_se_habia_retirado(self):
-        retirar_productor_de_asociacion(asociacion_id=self.asociacion, productor_id=self.prod_a)
-        with patch("fincas.services.resolver_usuario_por_correo", return_value=_perfil(pid=self.prod_a)):
-            afiliar_productor_a_asociacion(asociacion_id=self.asociacion, correo_productor="a@x.co")
-        self.assertIn(self.prod_a, ids_productores_afiliados(self.asociacion))
-        self.assertEqual(AfiliacionAsociacion.objects.filter(productor_id=self.prod_a).count(), 1)
-
-    def test_rechaza_correos_invalidos(self):
-        casos = {
-            "vacío": ("", None),
-            "no existe": ("x@x.co", None),
-            "no es productor": ("c@x.co", _perfil(rol="COMPRADOR")),
-            "inactivo": ("i@x.co", _perfil(activo=False)),
-            "ya afiliado": ("a@x.co", _perfil(pid=self.prod_a)),
-            "la propia asociación": ("s@x.co", _perfil(pid=self.asociacion)),
-        }
-        for nombre, (correo, perfil) in casos.items():
-            with self.subTest(caso=nombre), patch(
-                "fincas.services.resolver_usuario_por_correo", return_value=perfil
-            ):
-                with self.assertRaises(ValidationError):
-                    afiliar_productor_a_asociacion(asociacion_id=self.asociacion, correo_productor=correo)
-
+class RetirarProductorTests(_EntornoAsociacion):
     def test_retirar_a_quien_no_esta_afiliado_devuelve_false(self):
         self.assertFalse(retirar_productor_de_asociacion(asociacion_id=self.asociacion, productor_id=self.prod_c))
+
+    def test_retirar_a_un_afiliado_lo_saca_del_ambito(self):
+        self.assertTrue(retirar_productor_de_asociacion(asociacion_id=self.asociacion, productor_id=self.prod_a))
+        self.assertNotIn(self.prod_a, ids_productores_afiliados(self.asociacion))
 
 
 class PanelAsociacionWebTests(_EntornoAsociacion):
@@ -160,31 +127,25 @@ class PanelAsociacionWebTests(_EntornoAsociacion):
         self.assertEqual(resp.context["total_productores"], 2)
         self.assertEqual(resp.context["total_fincas"], 2)
         self.assertEqual(resp.context["total_kg"], Decimal("300.00"))
-        self.assertContains(resp, "Afiliar un productor")
+        self.assertContains(resp, "Invitar a un productor")
 
-    def test_afiliar_y_retirar_desde_la_pantalla(self):
+    def test_retirar_desde_la_pantalla(self):
         self._entrar_como_asociacion()
-        nuevo = _perfil()
-        with patch("fincas.services.resolver_usuario_por_correo", return_value=nuevo):
-            resp = self.client.post(reverse("afiliar_productor"), {"correo": "nuevo@x.co"})
+        resp = self.client.post(reverse("retirar_productor", kwargs={"productor_id": self.prod_a}))
         self.assertRedirects(resp, reverse("panel_asociacion"), fetch_redirect_response=False)
-        self.assertIn(nuevo.id, ids_productores_afiliados(self.asociacion))
-        resp = self.client.post(reverse("retirar_productor", kwargs={"productor_id": nuevo.id}))
-        self.assertEqual(resp.status_code, 302)
-        self.assertNotIn(nuevo.id, ids_productores_afiliados(self.asociacion))
+        self.assertNotIn(self.prod_a, ids_productores_afiliados(self.asociacion))
 
-    def test_get_sobre_afiliar_o_retirar_no_cambia_nada(self):
+    def test_get_sobre_invitar_o_retirar_no_cambia_nada(self):
         self._entrar_como_asociacion()
-        self.client.get(reverse("afiliar_productor"))
+        self.client.get(reverse("invitar_productor"))
         self.client.get(reverse("retirar_productor", kwargs={"productor_id": self.prod_a}))
         self.assertIn(self.prod_a, ids_productores_afiliados(self.asociacion))
 
-    def test_un_productor_no_puede_usar_el_panel_ni_afiliar(self):
+    def test_un_productor_no_puede_usar_el_panel_ni_invitar(self):
         _iniciar_sesion_productor(self.client, usuario_id=self.prod_a)
         self.assertEqual(self.client.get(reverse("panel_asociacion")).status_code, 302)
-        antes = AfiliacionAsociacion.objects.count()
-        self.client.post(reverse("afiliar_productor"), {"correo": "x@x.co"})
-        self.assertEqual(AfiliacionAsociacion.objects.count(), antes)
+        self.client.post(reverse("invitar_productor"), {"correo": "x@x.co"})
+        self.assertEqual(InvitacionAsociacion.objects.count(), 0)
 
     def test_una_asociacion_no_puede_retirar_afiliados_de_otra(self):
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=uuid.uuid4())

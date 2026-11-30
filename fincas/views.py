@@ -130,7 +130,15 @@ from .services import (
     registrar_manifestacion_interes,
     obtener_negociacion_manifestacion,
     registrar_avance_negociacion,
-    afiliar_productor_a_asociacion,
+    aceptar_invitacion_asociacion,
+    asociaciones_del_productor,
+    cancelar_invitacion_asociacion,
+    crear_invitacion_asociacion,
+    listar_invitaciones_de_asociacion,
+    listar_invitaciones_pendientes_productor,
+    obtener_invitacion_por_token,
+    rechazar_invitacion_asociacion,
+    salir_de_asociacion,
     evaluar_acceso_lote,
     resumen_productores_afiliados,
     retirar_productor_de_asociacion,
@@ -821,6 +829,7 @@ def mis_fincas_view(request):
             "trazabilidad": trazabilidad,
             "produccion": resumen_flujo_produccion(productor_id),
             "panel": resumen_panel_productor(productor_id, trazabilidad),
+            "invitaciones_pendientes": len(listar_invitaciones_pendientes_productor(productor_id)),
         },
     )
 
@@ -3493,12 +3502,16 @@ def panel_asociacion_view(request):
         messages.info(request, "Este espacio es para cuentas de asociación.")
         return redirect("home")
 
-    productores = resumen_productores_afiliados(_resolver_productor_id(request))
+    asociacion_id = _resolver_productor_id(request)
+    productores = resumen_productores_afiliados(asociacion_id)
+    invitaciones = listar_invitaciones_de_asociacion(asociacion_id)
     return render(
         request,
         "fincas/panel_asociacion.html",
         {
             "productores": productores,
+            "invitaciones_pendientes": invitaciones["pendientes"],
+            "invitaciones_historial": invitaciones["historial"],
             "total_productores": len(productores),
             "total_fincas": sum(p["fincas"] for p in productores),
             "total_lotes": sum(p["lotes"] for p in productores),
@@ -3507,20 +3520,120 @@ def panel_asociacion_view(request):
     )
 
 
+def _primer_error(exc, por_defecto) -> str:
+    mensajes = exc.message_dict if hasattr(exc, "message_dict") else {}
+    return next(iter(mensajes.values()))[0] if mensajes else por_defecto
+
+
 @permiso_requerido_sesion("productores.actualizar")
-def afiliar_productor_view(request):
+def invitar_productor_view(request):
+    """La asociación invita a un productor por correo; el productor decide si acepta."""
     if not _es_asociacion(request) or request.method != "POST":
         return redirect("panel_asociacion")
     try:
-        afiliar_productor_a_asociacion(
+        _, enviado = crear_invitacion_asociacion(
             asociacion_id=_resolver_productor_id(request),
             correo_productor=request.POST.get("correo", ""),
+            construir_enlace=lambda token: request.build_absolute_uri(
+                reverse("invitacion_enlace", args=[token])
+            ),
         )
-        messages.success(request, "Productor afiliado a la asociación.")
+        if enviado:
+            messages.success(request, "Invitación enviada. El productor la verá en su cuenta y en su correo.")
+        else:
+            messages.warning(
+                request,
+                "La invitación quedó registrada y el productor la verá al iniciar sesión, "
+                "pero no pudimos enviar el correo. Avísale que la revise en Café Pérgamo.",
+            )
     except ValidationError as exc:
-        mensajes = exc.message_dict if hasattr(exc, "message_dict") else {}
-        messages.error(request, next(iter(mensajes.values()))[0] if mensajes else "No se pudo afiliar al productor.")
+        messages.error(request, _primer_error(exc, "No se pudo enviar la invitación."))
     return redirect("panel_asociacion")
+
+
+@permiso_requerido_sesion("productores.actualizar")
+def cancelar_invitacion_view(request, invitacion_id):
+    if not _es_asociacion(request) or request.method != "POST":
+        return redirect("panel_asociacion")
+    try:
+        cancelar_invitacion_asociacion(
+            invitacion_id=invitacion_id, asociacion_id=_resolver_productor_id(request)
+        )
+        messages.success(request, "Invitación cancelada.")
+    except ValidationError as exc:
+        messages.error(request, _primer_error(exc, "No se pudo cancelar la invitación."))
+    return redirect("panel_asociacion")
+
+
+def _es_productor(request) -> bool:
+    return _resolver_rol_codigo(request).upper() == "PRODUCTOR"
+
+
+@permiso_requerido_sesion("productores.consultar")
+def mis_invitaciones_view(request):
+    """Invitaciones de asociaciones que el productor tiene por responder y asociaciones a las que pertenece."""
+    if not _es_productor(request):
+        messages.info(request, "Las invitaciones de asociaciones llegan a las cuentas de productor.")
+        return redirect("home")
+    productor_id = _resolver_productor_id(request)
+    return render(
+        request,
+        "fincas/invitaciones_productor.html",
+        {
+            "invitaciones": listar_invitaciones_pendientes_productor(productor_id),
+            "asociaciones": asociaciones_del_productor(productor_id),
+        },
+    )
+
+
+@permiso_requerido_sesion("productores.consultar")
+def responder_invitacion_view(request, invitacion_id):
+    """El productor acepta o rechaza una invitación (POST con accion=aceptar|rechazar)."""
+    if not _es_productor(request) or request.method != "POST":
+        return redirect("mis_invitaciones")
+    productor_id = _resolver_productor_id(request)
+    accion = request.POST.get("accion", "")
+    try:
+        if accion == "aceptar":
+            aceptar_invitacion_asociacion(invitacion_id=invitacion_id, productor_id=productor_id)
+            messages.success(request, "Te uniste a la asociación. Ella podrá ver los indicadores de tus fincas.")
+        elif accion == "rechazar":
+            rechazar_invitacion_asociacion(invitacion_id=invitacion_id, productor_id=productor_id)
+            messages.info(request, "Invitación rechazada.")
+        else:
+            messages.error(request, "Acción no válida.")
+    except ValidationError as exc:
+        messages.error(request, _primer_error(exc, "No se pudo responder la invitación."))
+    return redirect("mis_invitaciones")
+
+
+@permiso_requerido_sesion("productores.consultar")
+def salir_de_asociacion_view(request, asociacion_id):
+    """El productor deja de pertenecer a una asociación."""
+    if not _es_productor(request) or request.method != "POST":
+        return redirect("mis_invitaciones")
+    if salir_de_asociacion(productor_id=_resolver_productor_id(request), asociacion_id=asociacion_id):
+        messages.success(request, "Saliste de la asociación. Ya no ve los datos de tus fincas.")
+    else:
+        messages.error(request, "No perteneces a esa asociación.")
+    return redirect("mis_invitaciones")
+
+
+@permiso_requerido_sesion("productores.consultar")
+def invitacion_enlace_view(request, token):
+    """
+    Destino del enlace del correo. Exige iniciar sesión (el decorador envía al login y vuelve aquí)
+    y solo lleva a la invitación si fue dirigida a la cuenta que la abre; no revela nada a terceros.
+    """
+    invitacion = obtener_invitacion_por_token(token)
+    if (
+        invitacion is None
+        or not _es_productor(request)
+        or str(invitacion.productor_id) != str(_resolver_productor_id(request))
+    ):
+        messages.error(request, "Esta invitación no existe o no fue enviada a tu cuenta.")
+        return redirect("home")
+    return redirect("mis_invitaciones")
 
 
 @permiso_requerido_sesion("productores.actualizar")

@@ -1515,3 +1515,50 @@ class AfiliacionAsociacion(models.Model):
 
     def __str__(self):
         return f"Asociación {self.asociacion_id} ↔ Productor {self.productor_id}"
+
+
+# ==============================================================================
+# INVITACIONES DE UNA ASOCIACIÓN A UN PRODUCTOR
+# ==============================================================================
+
+class InvitacionAsociacion(models.Model):
+    """
+    Solicitud de afiliación enviada por una asociación a un productor. La afiliación
+    (`AfiliacionAsociacion`) solo se crea cuando el productor acepta la invitación.
+    """
+
+    class Estado(models.TextChoices):
+        PENDIENTE = "PENDIENTE", "Pendiente"
+        ACEPTADA = "ACEPTADA", "Aceptada"
+        RECHAZADA = "RECHAZADA", "Rechazada"
+        CANCELADA = "CANCELADA", "Cancelada"
+        EXPIRADA = "EXPIRADA", "Expirada"
+
+    asociacion_id = models.UUIDField(db_index=True, verbose_name="Asociación que invita")
+    productor_id = models.UUIDField(db_index=True, verbose_name="Productor invitado")
+    correo_productor = models.EmailField(verbose_name="Correo al que se envió la invitación")
+    estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PENDIENTE)
+    token = models.CharField(
+        max_length=64, unique=True,
+        help_text="Identificador aleatorio que va en el enlace del correo; aceptar exige además iniciar sesión.",
+    )
+    creado_en = models.DateTimeField(auto_now_add=True)
+    vence_en = models.DateTimeField()
+    respondido_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        managed = True
+        db_table = "fincas_invitacion_asociacion"
+        verbose_name = "Invitación a asociación"
+        verbose_name_plural = "Invitaciones a asociaciones"
+        ordering = ["-creado_en"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["asociacion_id", "productor_id"],
+                condition=models.Q(estado="PENDIENTE"),
+                name="uq_invitacion_pendiente_por_par",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Invitación {self.estado}: {self.asociacion_id} → {self.correo_productor}"

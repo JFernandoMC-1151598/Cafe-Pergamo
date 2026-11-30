@@ -45,9 +45,9 @@
     {% if rol_actual|tiene_permiso:"productores.actualizar" %}
     <section class="pg-card mb-4">
         <div class="pg-card-cuerpo">
-            <h2 class="pg-card-titulo mb-1">Afiliar un productor</h2>
-            <p class="text-muted small mb-3">Escribe el correo con el que el productor se registró en Café Pérgamo.</p>
-            <form method="post" action="{% url 'afiliar_productor' %}" class="pg-form row g-2 align-items-end">
+            <h2 class="pg-card-titulo mb-1">Invitar a un productor</h2>
+            <p class="text-muted small mb-3">Escribe el correo con el que el productor se registró en Café Pérgamo. Le llegará una invitación por correo y también la verá en su cuenta; queda afiliado solo si la acepta.</p>
+            <form method="post" action="{% url 'invitar_productor' %}" class="pg-form row g-2 align-items-end">
                 {% csrf_token %}
                 <div class="col-12 col-md">
                     <label for="correo_productor" class="pg-label">Correo del productor</label>
@@ -56,10 +56,47 @@
                 </div>
                 <div class="col-12 col-md-auto">
                     <button type="submit" class="btn btn-pergamo fw-semibold w-100">
-                        <i class="bi bi-person-plus me-1"></i> Afiliar
+                        <i class="bi bi-envelope-plus me-1"></i> Enviar invitación
                     </button>
                 </div>
             </form>
+        </div>
+    </section>
+    {% endif %}
+
+    {% if invitaciones_pendientes %}
+    <section class="pg-card mb-4" id="invitaciones-pendientes">
+        <div class="pg-card-cuerpo pb-2">
+            <h2 class="pg-card-titulo mb-3">Invitaciones pendientes</h2>
+            <div class="table-responsive">
+                <table class="table align-middle small pg-tabla">
+                    <thead>
+                        <tr><th>Productor</th><th>Enviada</th><th>Vence</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        {% for i in invitaciones_pendientes %}
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">{{ i.nombre }}</div>
+                                <div class="text-muted">{{ i.correo }}</div>
+                            </td>
+                            <td>{{ i.creado_en|date:"d/m/Y" }}</td>
+                            <td>{{ i.vence_en|date:"d/m/Y" }}</td>
+                            <td class="text-end">
+                                {% if rol_actual|tiene_permiso:"productores.actualizar" %}
+                                <form method="post" action="{% url 'cancelar_invitacion' i.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-outline-secondary btn-sm">
+                                        <i class="bi bi-x-circle me-1"></i> Cancelar
+                                    </button>
+                                </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
         </div>
     </section>
     {% endif %}
@@ -111,7 +148,34 @@
         <div class="pg-vacio">
             <span class="pg-vacio-icono"><i class="bi bi-people"></i></span>
             <h3>Aún no tienes productores afiliados</h3>
-            <p>Afilia a los productores de tu asociación con su correo. Mientras tanto, tu dashboard y tus reportes aparecerán vacíos.</p>
+            <p>Invita a los productores de tu asociación con su correo; quedan afiliados cuando aceptan. Mientras tanto, tu dashboard y tus reportes aparecerán vacíos.</p>
+        </div>
+    </section>
+    {% endif %}
+
+    {% if invitaciones_historial %}
+    <section class="pg-card mt-4" id="invitaciones-historial">
+        <div class="pg-card-cuerpo pb-2">
+            <h2 class="pg-card-titulo mb-3">Invitaciones recientes</h2>
+            <div class="table-responsive">
+                <table class="table align-middle small pg-tabla">
+                    <thead>
+                        <tr><th>Productor</th><th>Resultado</th><th>Fecha</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for i in invitaciones_historial %}
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">{{ i.nombre }}</div>
+                                <div class="text-muted">{{ i.correo }}</div>
+                            </td>
+                            <td>{{ i.estado_texto }}</td>
+                            <td>{{ i.respondido_en|default:i.creado_en|date:"d/m/Y" }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
         </div>
     </section>
     {% endif %}

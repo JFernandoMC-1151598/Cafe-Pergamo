@@ -22,6 +22,11 @@
 #   SUPABASE_URL        -> URL del proyecto de Supabase
 #   SUPABASE_ANON_KEY    -> publishable/anon key de Supabase (NUNCA la service_role)
 #
+# Correo saliente (invitaciones de asociaciones a productores). Sin EMAIL_HOST
+# el sistema NO envía correos reales (solo los imprime en el log):
+#   EMAIL_HOST / EMAIL_PORT / EMAIL_HOST_USER / EMAIL_HOST_PASSWORD
+#   EMAIL_USE_TLS / DEFAULT_FROM_EMAIL
+#
 # Si alguna de estas falta o tiene un valor viejo, el servidor desplegado
 # no podrá conectarse a Supabase aunque el código esté actualizado — es la
 # causa más probable del mensaje "no está conectado a Supa".
@@ -47,4 +52,14 @@ services:
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
         sync: false

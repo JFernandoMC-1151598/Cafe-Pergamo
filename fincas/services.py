@@ -17,13 +17,17 @@ import base64
 from datetime import date, timedelta
 from decimal import Decimal
 import io
+import logging
 import os
 import re
+import secrets
 from typing import Any, Dict, List, Optional, Union
 import uuid
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import transaction
+from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
 from django.db.models import (
     Avg,
     Case,
@@ -60,6 +64,7 @@ from .models import (
     EtapaBeneficio,
     Finca,
     HistorialEstadoLote,
+    InvitacionAsociacion,
     Lote,
     ManifestacionInteres,
     Municipio,
@@ -67,6 +72,8 @@ from .models import (
     VentaLote,
 )
 from catalogos.models import EstadoLote, ProcesoBeneficio, VariedadCafe
+
+logger = logging.getLogger(__name__)
 
 
 def generar_codigo_municipio_sugerido(nombre: str, departamento: str) -> str:
@@ -4168,10 +4175,73 @@ def resolver_usuario_por_correo(correo: str):
     return Usuario.objects.select_related("rol").filter(correo__iexact=(correo or "").strip()).first()
 
 
-def afiliar_productor_a_asociacion(*, asociacion_id, correo_productor: str) -> "AfiliacionAsociacion":
+def _nombre_de_perfil(perfil, por_defecto="Usuario") -> str:
+    if perfil is None:
+        return por_defecto
+    nombre = f"{getattr(perfil, 'nombres', '')} {getattr(perfil, 'apellidos', '')}".strip()
+    return nombre or getattr(perfil, "correo", "") or por_defecto
+
+
+def _perfiles_por_id(ids) -> Dict[Any, Any]:
+    """Perfiles de negocio indexados por id; vacío si la consulta falla (p. ej. tabla no disponible)."""
+    ids = [i for i in ids if i]
+    if not ids:
+        return {}
+    from usuarios.models import Usuario
+    try:
+        return {str(u.id): u for u in Usuario.objects.filter(id__in=ids)}
+    except Exception:
+        return {}
+
+
+# ------------------------------------------------------------------------------
+# Invitaciones: la asociación invita, el productor decide.
+# La afiliación solo existe cuando el productor acepta; nadie queda afiliado sin
+# su consentimiento.
+# ------------------------------------------------------------------------------
+
+def expirar_invitaciones_vencidas(*, asociacion_id=None, productor_id=None) -> int:
+    """Marca como EXPIRADA toda invitación pendiente cuya vigencia ya terminó. Retorna cuántas cambió."""
+    filtro = {"estado": InvitacionAsociacion.Estado.PENDIENTE, "vence_en__lt": timezone.now()}
+    if asociacion_id:
+        filtro["asociacion_id"] = asociacion_id
+    if productor_id:
+        filtro["productor_id"] = productor_id
+    return InvitacionAsociacion.objects.filter(**filtro).update(
+        estado=InvitacionAsociacion.Estado.EXPIRADA, respondido_en=timezone.now()
+    )
+
+
+def _enviar_correo_invitacion(invitacion, *, nombre_asociacion, nombre_productor, enlace) -> bool:
+    """Envía el aviso por correo. Un fallo de correo nunca debe impedir que la invitación exista; retorna si salió."""
+    dias = max(1, round((invitacion.vence_en - invitacion.creado_en).total_seconds() / 86400))
+    asunto = f"{nombre_asociacion} te invita a su asociación en Café Pérgamo"
+    cuerpo = (
+        f"Hola {nombre_productor},\n\n"
+        f"{nombre_asociacion} te invitó a unirte a su asociación en Café Pérgamo.\n\n"
+        "Si aceptas, la asociación podrá ver los indicadores y reportes de producción de tus fincas "
+        "(no podrá modificar tus fincas, cosechas ni lotes). Puedes retirarte cuando quieras.\n\n"
+        "Para responder, inicia sesión con tu cuenta en este enlace y elige Aceptar o Rechazar:\n"
+        f"{enlace}\n\n"
+        f"La invitación vence en {dias} día{'s' if dias != 1 else ''}. "
+        "Si no esperabas este mensaje, ignóralo: sin tu aceptación no pasa nada.\n\n"
+        "Café Pérgamo"
+    )
+    try:
+        send_mail(asunto, cuerpo, None, [invitacion.correo_productor], fail_silently=False)
+        return True
+    except Exception:
+        logger.exception("No se pudo enviar el correo de invitación %s", invitacion.pk)
+        return False
+
+
+def crear_invitacion_asociacion(*, asociacion_id, correo_productor: str, construir_enlace=None):
     """
-    Afilia a un productor a la asociación a partir de su correo.
-    Solo se puede afiliar a un usuario activo con rol PRODUCTOR; reafilia si se había retirado.
+    Crea una invitación para que un productor se una a la asociación y le avisa por correo.
+
+    `construir_enlace(token)` devuelve la URL absoluta que va en el correo (la arma la vista, que
+    conoce el dominio). Retorna (invitacion, correo_enviado). Si el correo falla, la invitación igual
+    queda creada y visible para el productor dentro de la plataforma.
     """
     correo = (correo_productor or "").strip()
     if not correo:
@@ -4181,16 +4251,180 @@ def afiliar_productor_a_asociacion(*, asociacion_id, correo_productor: str) -> "
     if productor is None or str(rol).upper() != "PRODUCTOR" or not getattr(productor, "activo", True):
         raise ValidationError({"correo": "No hay un productor activo registrado con ese correo."})
     if str(productor.id) == str(asociacion_id):
-        raise ValidationError({"correo": "La asociación no puede afiliarse a sí misma."})
-    afiliacion, creada = AfiliacionAsociacion.objects.get_or_create(
-        asociacion_id=asociacion_id, productor_id=productor.id, defaults={"activo": True},
+        raise ValidationError({"correo": "La asociación no puede invitarse a sí misma."})
+    if str(productor.id) in {str(i) for i in ids_productores_afiliados(asociacion_id)}:
+        raise ValidationError({"correo": "Ese productor ya pertenece a la asociación."})
+
+    expirar_invitaciones_vencidas(asociacion_id=asociacion_id, productor_id=productor.id)
+    if InvitacionAsociacion.objects.filter(
+        asociacion_id=asociacion_id, productor_id=productor.id,
+        estado=InvitacionAsociacion.Estado.PENDIENTE,
+    ).exists():
+        raise ValidationError({"correo": "Ya enviaste una invitación pendiente a ese productor."})
+
+    ahora = timezone.now()
+    try:
+        with transaction.atomic():
+            invitacion = InvitacionAsociacion.objects.create(
+                asociacion_id=asociacion_id,
+                productor_id=productor.id,
+                correo_productor=productor.correo,
+                token=secrets.token_urlsafe(32),
+                vence_en=ahora + timedelta(days=getattr(settings, "INVITACION_ASOCIACION_DIAS", 7)),
+            )
+    except IntegrityError:
+        raise ValidationError({"correo": "Ya enviaste una invitación pendiente a ese productor."})
+
+    nombre_asociacion = _nombre_de_perfil(
+        _perfiles_por_id([asociacion_id]).get(str(asociacion_id)), "Una asociación"
     )
-    if not creada:
-        if afiliacion.activo:
-            raise ValidationError({"correo": "Ese productor ya pertenece a la asociación."})
-        afiliacion.activo = True
-        afiliacion.save(update_fields=["activo", "actualizado_en"])
+    enlace = construir_enlace(invitacion.token) if construir_enlace else invitacion.token
+    enviado = _enviar_correo_invitacion(
+        invitacion,
+        nombre_asociacion=nombre_asociacion,
+        nombre_productor=_nombre_de_perfil(productor, "productor"),
+        enlace=enlace,
+    )
+    return invitacion, enviado
+
+
+def obtener_invitacion_por_token(token: str):
+    """Invitación (ya actualizada por vencimiento) a partir del token del enlace; None si no existe."""
+    token = (token or "").strip()
+    if not token:
+        return None
+    invitacion = InvitacionAsociacion.objects.filter(token=token).first()
+    if invitacion is not None:
+        expirar_invitaciones_vencidas(productor_id=invitacion.productor_id)
+        invitacion.refresh_from_db()
+    return invitacion
+
+
+def _invitacion_pendiente_del_productor(invitacion_id, productor_id, *, bloquear=False):
+    consulta = InvitacionAsociacion.objects.all()
+    if bloquear:
+        consulta = consulta.select_for_update()
+    # Se filtra por productor: nadie puede responder una invitación dirigida a otra cuenta.
+    invitacion = consulta.filter(pk=invitacion_id, productor_id=productor_id).first()
+    if invitacion is None:
+        raise ValidationError({"invitacion": "No encontramos esa invitación en tu cuenta."})
+    if invitacion.estado != InvitacionAsociacion.Estado.PENDIENTE:
+        raise ValidationError({"invitacion": f"Esa invitación ya no está pendiente ({invitacion.get_estado_display().lower()})."})
+    return invitacion
+
+
+def aceptar_invitacion_asociacion(*, invitacion_id, productor_id) -> "AfiliacionAsociacion":
+    """El productor acepta: se crea (o reactiva) la afiliación y la invitación queda ACEPTADA."""
+    # Fuera de la transacción: si la invitación venció, el cambio a EXPIRADA debe conservarse aunque se rechace la acción.
+    expirar_invitaciones_vencidas(productor_id=productor_id)
+    with transaction.atomic():
+        invitacion = _invitacion_pendiente_del_productor(invitacion_id, productor_id, bloquear=True)
+        afiliacion, creada = AfiliacionAsociacion.objects.get_or_create(
+            asociacion_id=invitacion.asociacion_id, productor_id=productor_id, defaults={"activo": True},
+        )
+        if not creada and not afiliacion.activo:
+            afiliacion.activo = True
+            afiliacion.save(update_fields=["activo", "actualizado_en"])
+        invitacion.estado = InvitacionAsociacion.Estado.ACEPTADA
+        invitacion.respondido_en = timezone.now()
+        invitacion.save(update_fields=["estado", "respondido_en"])
     return afiliacion
+
+
+def rechazar_invitacion_asociacion(*, invitacion_id, productor_id) -> "InvitacionAsociacion":
+    expirar_invitaciones_vencidas(productor_id=productor_id)
+    with transaction.atomic():
+        invitacion = _invitacion_pendiente_del_productor(invitacion_id, productor_id, bloquear=True)
+        invitacion.estado = InvitacionAsociacion.Estado.RECHAZADA
+        invitacion.respondido_en = timezone.now()
+        invitacion.save(update_fields=["estado", "respondido_en"])
+    return invitacion
+
+
+def cancelar_invitacion_asociacion(*, invitacion_id, asociacion_id) -> "InvitacionAsociacion":
+    """La asociación retira una invitación que aún no fue respondida."""
+    expirar_invitaciones_vencidas(asociacion_id=asociacion_id)
+    with transaction.atomic():
+        invitacion = (
+            InvitacionAsociacion.objects.select_for_update()
+            .filter(pk=invitacion_id, asociacion_id=asociacion_id).first()
+        )
+        if invitacion is None:
+            raise ValidationError({"invitacion": "No encontramos esa invitación."})
+        if invitacion.estado != InvitacionAsociacion.Estado.PENDIENTE:
+            raise ValidationError({"invitacion": "Solo se pueden cancelar invitaciones pendientes."})
+        invitacion.estado = InvitacionAsociacion.Estado.CANCELADA
+        invitacion.respondido_en = timezone.now()
+        invitacion.save(update_fields=["estado", "respondido_en"])
+    return invitacion
+
+
+def listar_invitaciones_de_asociacion(asociacion_id, *, limite_historial=10) -> Dict[str, List[Dict[str, Any]]]:
+    """Invitaciones pendientes y las últimas respondidas de una asociación, para su panel."""
+    if not asociacion_id:
+        return {"pendientes": [], "historial": []}
+    expirar_invitaciones_vencidas(asociacion_id=asociacion_id)
+    pendiente = InvitacionAsociacion.Estado.PENDIENTE
+    base = InvitacionAsociacion.objects.filter(asociacion_id=asociacion_id)
+    pendientes = list(base.filter(estado=pendiente))
+    historial = list(base.exclude(estado=pendiente).order_by("-respondido_en", "-creado_en")[:limite_historial])
+    perfiles = _perfiles_por_id({i.productor_id for i in pendientes + historial})
+
+    def fila(i):
+        return {
+            "id": i.pk,
+            "correo": i.correo_productor,
+            "nombre": _nombre_de_perfil(perfiles.get(str(i.productor_id)), i.correo_productor),
+            "estado": i.estado,
+            "estado_texto": i.get_estado_display(),
+            "creado_en": i.creado_en,
+            "vence_en": i.vence_en,
+            "respondido_en": i.respondido_en,
+        }
+
+    return {"pendientes": [fila(i) for i in pendientes], "historial": [fila(i) for i in historial]}
+
+
+def listar_invitaciones_pendientes_productor(productor_id) -> List[Dict[str, Any]]:
+    """Invitaciones vigentes que un productor tiene por responder."""
+    if not productor_id:
+        return []
+    expirar_invitaciones_vencidas(productor_id=productor_id)
+    invitaciones = list(
+        InvitacionAsociacion.objects.filter(
+            productor_id=productor_id, estado=InvitacionAsociacion.Estado.PENDIENTE
+        )
+    )
+    perfiles = _perfiles_por_id({i.asociacion_id for i in invitaciones})
+    return [
+        {
+            "id": i.pk,
+            "asociacion": _nombre_de_perfil(perfiles.get(str(i.asociacion_id)), "Una asociación"),
+            "asociacion_correo": getattr(perfiles.get(str(i.asociacion_id)), "correo", ""),
+            "creado_en": i.creado_en,
+            "vence_en": i.vence_en,
+        }
+        for i in invitaciones
+    ]
+
+
+def asociaciones_del_productor(productor_id) -> List[Dict[str, Any]]:
+    """Asociaciones a las que pertenece un productor (para que sepa quién ve sus datos)."""
+    if not productor_id:
+        return []
+    afiliaciones = list(AfiliacionAsociacion.objects.filter(productor_id=productor_id, activo=True))
+    perfiles = _perfiles_por_id({a.asociacion_id for a in afiliaciones})
+    return [
+        {"asociacion_id": str(a.asociacion_id),
+         "nombre": _nombre_de_perfil(perfiles.get(str(a.asociacion_id)), "Asociación"),
+         "desde": a.creado_en}
+        for a in afiliaciones
+    ]
+
+
+def salir_de_asociacion(*, productor_id, asociacion_id) -> bool:
+    """El propio productor se retira de una asociación (misma afiliación que la asociación puede retirar)."""
+    return retirar_productor_de_asociacion(asociacion_id=asociacion_id, productor_id=productor_id)
 
 
 def retirar_productor_de_asociacion(*, asociacion_id, productor_id) -> bool:

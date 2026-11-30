@@ -63,6 +63,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
@@ -527,6 +528,12 @@ def login_view(request: HttpRequest) -> HttpResponse:
         )
 
     next_url = request.GET.get("next") or request.POST.get("next")
+    # Solo se acepta volver a una ruta de este mismo sitio: un `next` apuntando a otro dominio
+    # (p. ej. ?next=https://sitio-malicioso) convertiría el login en una redirección abierta.
+    if next_url and "/" in next_url and not url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        next_url = None
     if not next_url:
         # HU22: el comprador cae directo en el catalogo comercial (vista tipo
         # marketplace) en lugar del home generico; el resto de roles sigue

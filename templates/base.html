@@ -143,6 +143,12 @@
                         title="Ver mis fincas registradas">
                         <i class="bi bi-speedometer2 me-1"></i> Mi Panel
                     </a>
+                    {% if rol_actual == "PRODUCTOR" %}
+                    <a href="{% url 'mis_invitaciones' %}" class="btn btn-outline-pergamo btn-sm me-2"
+                        title="Invitaciones y asociaciones">
+                        <i class="bi bi-envelope-paper me-1"></i> Asociaciones
+                    </a>
+                    {% endif %}
                     {% endif %}
 
                     <!-- Panel del comprador: sus intereses enviados y cómo van sus negociaciones. -->

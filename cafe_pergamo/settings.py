@@ -224,17 +224,46 @@ STORAGES = {
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# Correo saliente (invitaciones de asociaciones a productores). Django 6.1 usa
+# MAILERS: no se pueden mezclar con las variables antiguas EMAIL_*.
+# Con EMAIL_HOST definido se envía por SMTP real (Gmail, Brevo, SendGrid, etc.).
+# Sin EMAIL_HOST los correos solo se imprimen en la consola del servidor: sirve
+# para desarrollar, pero NO llegan a ninguna bandeja de entrada.
+EMAIL_HOST_SMTP = os.getenv('EMAIL_HOST', '').strip()
+if EMAIL_HOST_SMTP:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'OPTIONS': {
+                'host': EMAIL_HOST_SMTP,
+                'port': int(os.getenv('EMAIL_PORT', '587')),
+                'username': os.getenv('EMAIL_HOST_USER', ''),
+                'password': os.getenv('EMAIL_HOST_PASSWORD', ''),
+                'use_tls': os.getenv('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 't'),
+                'timeout': int(os.getenv('EMAIL_TIMEOUT', '10')),
+            },
+        },
+    }
+else:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        },
+    }
+DEFAULT_FROM_EMAIL = os.getenv(
+    'DEFAULT_FROM_EMAIL',
+    os.getenv('EMAIL_HOST_USER', '') or 'Café Pérgamo <no-reply@cafepergamo.local>',
+)
 
 
 # ==============================================================================
 # DJANGO REST FRAMEWORK & SIMPLE JWT (HU02-ST3)
 # ==============================================================================
 from datetime import timedelta
+
+
+# Días de vigencia de una invitación de asociación antes de expirar.
+INVITACION_ASOCIACION_DIAS = int(os.getenv('INVITACION_ASOCIACION_DIAS', '7'))
 
 # Consultas públicas de lotes (ficha, QR, detalle API): peticiones por IP y minuto.
 # 0 desactiva el límite; las pruebas automáticas lo desactivan para no mezclar casos.

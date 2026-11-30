@@ -65,6 +65,14 @@
         </div>
     </section>
 
+    {% if invitaciones_pendientes %}
+    <div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2" id="aviso-invitaciones">
+        <span><i class="bi bi-envelope-paper me-1"></i>
+            Tienes {{ invitaciones_pendientes }} invitación{{ invitaciones_pendientes|pluralize:"es" }} de asociación pendiente{{ invitaciones_pendientes|pluralize }} de respuesta.</span>
+        <a href="{% url 'mis_invitaciones' %}" class="btn btn-sm btn-pergamo">Ver invitaciones</a>
+    </div>
+    {% endif %}
+
     {% if fincas %}
     <!-- Indicadores clave -->
     <section class="panel-kpis mb-4" aria-label="Resumen de tu producción">
