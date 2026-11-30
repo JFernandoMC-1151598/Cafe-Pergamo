@@ -19,7 +19,7 @@ Integración de:
 import base64
 import json
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 import os
 from unittest.mock import MagicMock, patch
@@ -88,14 +88,19 @@ from fincas.services import (
     publicar_lote_en_catalogo,
     registrar_etapa_beneficio,
     registrar_venta_lote,
+    resumen_panel_productor,
     obtener_venta_lote,
     listar_ventas_productor,
     listar_compras_comprador,
+    resumen_flujo_produccion,
     obtener_historial_comercial_lote,
     resumen_trazabilidad_productor,
     transicionar_estado_comercial,
     registrar_manifestacion_interes,
     validar_lote_para_publicacion,
+    obtener_requisitos_minimos_trazabilidad_lote,
+    evaluar_completitud_trazabilidad_lote,
+    construir_alerta_trazabilidad_lote,
     actualizar_visibilidad_codigo_qr,
     actualizar_lote,
     asociar_codigo_qr_a_lote,
@@ -2593,7 +2598,7 @@ class TestScrum111PantallaAdminMunicipios(TestCase):
     def test_admin_municipios_con_permiso_consultar_muestra_catalogo_sin_acciones(self, _mock_perm, _mock_tag):
         """Usuario con permiso de consulta puede ver la pantalla en modo solo lectura."""
         _mock_tag.return_value = False  # Para rbac_tags en el template
-        request = self._crear_request(self.url_admin, authenticated=True, role="PRODUCTOR")
+        request = self._crear_request(self.url_admin, authenticated=True, role="COMPRADOR")
         from fincas.views import admin_municipios_view
         response = admin_municipios_view(request)
         self.assertEqual(response.status_code, 200)
@@ -4955,6 +4960,11 @@ class TestScrum241ValidacionInformacionMinimaPublicacion(TestCase):
             proceso_beneficio=self.proceso,
             activo=True,
         )
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 7, 16),
+        )
         self.calidad = CaracteristicasCalidad.objects.create(
             lote=self.lote,
             puntaje_taza=Decimal("86.50"),
@@ -5123,6 +5133,11 @@ class TestScrum240ServiciosPublicacionYBitacora(TestCase):
             merma=Decimal("1.20"),
             perfil_sensorial="Miel, panela y jazmín",
         )
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 8, 2),
+        )
 
     def test_publicar_lote_exitoso_actualiza_estado_y_registra_bitacora(self):
         """Al publicar exitosamente, se activa la bandera, fecha, precio y se crea el registro inmutable en bitácora."""
@@ -5283,6 +5298,11 @@ class TestScrum239EndpointsRestPublicacion(TestCase):
             lote=self.lote,
             puntaje_taza=Decimal("89.00"),
             humedad=Decimal("10.50"),
+        )
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 7, 21),
         )
         self.url_publicar = reverse("api_lote_publicar", kwargs={"pk": self.lote.pk})
         self.url_despublicar = reverse("api_lote_despublicar", kwargs={"pk": self.lote.pk})
@@ -5457,6 +5477,11 @@ class TestScrum242VistasWebPublicacionYCatalogo(TestCase):
             lote=self.lote,
             puntaje_taza=Decimal("85.50"),
             humedad=Decimal("11.00"),
+        )
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 8, 11),
         )
         self.url_publicar_web = reverse("lote_publicar", kwargs={"pk": self.lote.pk})
         self.url_despublicar_web = reverse("lote_despublicar", kwargs={"pk": self.lote.pk})
@@ -6134,7 +6159,8 @@ class EtapasBeneficioHU14Tests(TestCase):
         self.assertContains(response, self.url_detalle)
         # Un solo botón "Estado" (cambiar estado + registrar etapa), sin botón "Etapa" aparte.
         self.assertContains(response, reverse("lote_cambiar_estado", kwargs={"pk": self.lote.pk}))
-        self.assertNotContains(response, self.url_registro)
+        # La alerta de publicación incluye navegación directa al formulario de etapas.
+        self.assertContains(response, f'href="{self.url_registro}"')
 
     # ---------------------------- HU14-ST2 ----------------------------
     def test_historial_vacio_muestra_estado_claro(self):
@@ -11163,6 +11189,11 @@ class PublicadoYMiCatalogoTests(FixtureEstadosLoteBase):
 
     def _lote_publicable(self, codigo, estado):
         lote = self._lote(codigo, estado)
+        EtapaBeneficio.objects.create(
+            lote=lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 11, 25),
+        )
         CaracteristicasCalidad.objects.create(
             lote=lote, humedad=Decimal("11.00"), merma=Decimal("5.00"),
             puntaje_taza=Decimal("84.00"), perfil_sensorial="Dulce",
@@ -11336,25 +11367,21 @@ class TrazabilidadProductorTests(FixtureEstadosLoteBase):
         self.assertEqual(resumen["por_estado"], [{"nombre": "Sin estado", "total": 1}])
         self.assertEqual(resumen["por_proceso"], [{"nombre": "Sin proceso", "total": 1}])
 
-    # ------------------------- graficos en Mis Fincas -------------------------
-    def test_mis_fincas_muestra_los_graficos_solo_con_datos_propios(self):
+    # ------------------------- bloque en Mis Fincas -------------------------
+    def test_mis_fincas_muestra_la_trazabilidad_solo_con_datos_propios(self):
         self._lote("LOTETRZ06", self.recoleccion)
         self._otro_productor_con_lote()
         resp = self.client.get(reverse("mis_fincas"))
         self.assertContains(resp, "Trazabilidad de mi producción")
-        for canvas in (
-            "grafico-kg-cosecha", "grafico-lotes-cosecha",
-            "grafico-lotes-estado", "grafico-lotes-proceso", "datos-trazabilidad",
-        ):
-            self.assertContains(resp, canvas)
+        self.assertContains(resp, "trazabilidad-produccion")
         self.assertContains(resp, "Finca Estados")
         self.assertNotContains(resp, "Finca Vecina")
 
-    def test_mis_fincas_sin_cosechas_muestra_mensaje_en_vez_de_graficos(self):
+    def test_mis_fincas_sin_cosechas_muestra_mensaje_en_vez_de_la_trazabilidad(self):
         Cosecha.objects.filter(pk=self.cosecha.pk).update(activo=False)
         resp = self.client.get(reverse("mis_fincas"))
         self.assertContains(resp, "Aún no tienes cosechas registradas")
-        self.assertNotContains(resp, "grafico-kg-cosecha")
+        self.assertNotContains(resp, "Cómo va tu producción")
 
     # ------------------------ linea de tiempo en Mis Lotes ------------------------
     def test_mis_lotes_incluye_la_linea_de_tiempo_con_etapas_y_proceso(self):
@@ -12395,9 +12422,821 @@ class TestScrum276EndpointApiVentas(TestCase):
         """
         GET /api/v1/ventas/<comprobante>/ responde 404 si el comprobante no existe.
         """
+        self._autenticar_productor()
         url_detalle = reverse("api_v1_venta_detalle", kwargs={"codigo_comprobante": "VTA-INEXISTENTE-999"})
         resp = self.client.get(url_detalle)
         self.assertEqual(resp.status_code, 404)
+
+    def test_api_consultar_detalle_venta_sin_autenticacion_401_y_ajeno_403(self):
+        """
+        GET /api/v1/ventas/<comprobante>/ exige autenticación (401) y pertenencia o rol gestor (403).
+        """
+        self._autenticar_productor()
+        post_resp = self.client.post(
+            self.url_crear_venta,
+            data={"negociacion_id": self.negociacion_aceptada.pk},
+            content_type="application/json",
+        )
+        self.assertEqual(post_resp.status_code, 201)
+        comprobante = post_resp.data["venta"]["codigo_comprobante"]
+        url_detalle = reverse("api_v1_venta_detalle", kwargs={"codigo_comprobante": comprobante})
+
+        # Anónimo -> 401
+        self.client.logout()
+        resp_anon = self.client.get(url_detalle)
+        self.assertEqual(resp_anon.status_code, 401)
+
+        # Otro productor ajeno -> 403
+        self._autenticar_productor(productor_id=self.otro_productor_id)
+        resp_ajeno = self.client.get(url_detalle)
+        self.assertEqual(resp_ajeno.status_code, 403)
+
+        # Comprador de la venta -> 200
+        self._autenticar_comprador()
+        resp_comprador = self.client.get(url_detalle)
+        self.assertEqual(resp_comprador.status_code, 200)
+        self.assertEqual(resp_comprador.data["codigo_comprobante"], comprobante)
+
+
+
+
+# ==============================================================================
+# HU-24 / SCRUM-275 (HU24-ST1): pruebas del flujo de registro de venta y
+# actualización del lote. Incluye las reglas de HU24-ST4 (SCRUM-277): la venta
+# solo procede sobre negociaciones aceptadas que cumplan las condiciones.
+# ==============================================================================
+
+class VentaNegociacionHU24ST1Tests(_EntornoAvanceNegociacion, TestCase):
+    """Asociación venta-negociación, actualización del lote y validaciones del flujo."""
+
+    def setUp(self):
+        self.preparar_entorno()
+        # Negociación aceptada de 100 kg a 18.000 COP/kg, tal como la deja HU-23.
+        self.registrar(estado="ACEPTADA")
+        self.negociacion = NegociacionLote.objects.get(manifestacion_interes=self.manifestacion)
+        self.url_venta = reverse("api_v1_venta_crear")
+
+    # ---------- utilidades ----------
+    def vender(self, negociacion=None, **extra):
+        datos = {
+            "negociacion_id": (negociacion or self.negociacion).pk,
+            "usuario_actual_id": self.productor_id,
+        }
+        datos.update(extra)
+        return registrar_venta_lote(**datos)
+
+    def negociacion_en(self, estado, cantidad="100.00"):
+        return NegociacionLote.objects.create(
+            lote=self.lote,
+            comprador_id=self.comprador_id,
+            estado=estado,
+            cantidad_kg=Decimal(cantidad),
+            precio_propuesto_por_kg=Decimal("17000.00"),
+        )
+
+    def assertSinEfectos(self, saldo="350.00"):
+        """Un intento rechazado no deja venta, ni descuento de stock, ni cambio de estado."""
+        self.lote.refresh_from_db()
+        self.assertEqual(VentaLote.objects.count(), 0)
+        self.assertEqual(self.lote.cantidad, Decimal(saldo))
+        self.assertNotEqual(self.lote.estado_comercial, Lote.EstadoComercial.VENDIDO)
+        self.assertTrue(self.lote.publicado_en_catalogo)
+
+    # ---------- asociación venta-negociación ----------
+    def test_la_venta_queda_asociada_a_la_negociacion_y_al_lote(self):
+        venta = self.vender()
+        self.negociacion.refresh_from_db()
+        self.assertEqual(venta.negociacion_id, self.negociacion.pk)
+        self.assertEqual(self.negociacion.venta, venta)
+        self.assertEqual(venta.lote_id, self.lote.pk)
+        self.assertIn(venta, self.lote.ventas.all())
+        self.assertEqual(str(venta.comprador_id), str(self.comprador_id))
+
+    def test_la_venta_toma_cantidad_y_precio_acordados_en_la_negociacion(self):
+        venta = self.vender()
+        self.assertEqual(venta.cantidad_kg, Decimal("100.00"))
+        self.assertEqual(venta.precio_unitario_kg, Decimal("18000.00"))
+        self.assertEqual(venta.precio_total, Decimal("1800000.00"))
+        self.assertTrue(venta.codigo_comprobante.startswith("VTA-"))
+
+    def test_sin_precio_acordado_se_usa_el_precio_propuesto(self):
+        nueva = self.negociacion_en(NegociacionLote.EstadoNegociacion.ACEPTADA, cantidad="40.00")
+        venta = self.vender(nueva)
+        self.assertEqual(venta.precio_unitario_kg, Decimal("17000.00"))
+        self.assertEqual(venta.precio_total, Decimal("680000.00"))
+
+    def test_se_puede_vender_una_cantidad_menor_a_la_acordada(self):
+        venta = self.vender(cantidad_kg="60.00")
+        self.assertEqual(venta.cantidad_kg, Decimal("60.00"))
+        self.assertEqual(venta.precio_total, Decimal("1080000.00"))
+
+    def test_cada_venta_recibe_un_comprobante_distinto(self):
+        otra = self.negociacion_en(NegociacionLote.EstadoNegociacion.ACEPTADA, cantidad="50.00")
+        primera = self.vender()
+        segunda = self.vender(otra)
+        self.assertNotEqual(primera.codigo_comprobante, segunda.codigo_comprobante)
+
+    # ---------- actualización del lote ----------
+    def test_venta_parcial_descuenta_el_stock_y_mantiene_el_lote_publicado(self):
+        self.vender()
+        self.lote.refresh_from_db()
+        self.assertEqual(self.lote.cantidad, Decimal("250.00"))
+        self.assertNotEqual(self.lote.estado_comercial, Lote.EstadoComercial.VENDIDO)
+        self.assertTrue(self.lote.publicado_en_catalogo)
+        self.assertFalse(HistorialEstadoLote.objects.filter(lote=self.lote, estado_nuevo=Lote.EstadoComercial.VENDIDO).exists())
+
+    def test_venta_total_marca_el_lote_como_vendido_y_lo_saca_del_catalogo(self):
+        total = self.negociacion_en(NegociacionLote.EstadoNegociacion.ACEPTADA, cantidad="350.00")
+        venta = self.vender(total)
+        self.lote.refresh_from_db()
+        self.assertEqual(self.lote.cantidad, Decimal("0.00"))
+        self.assertEqual(self.lote.estado_comercial, Lote.EstadoComercial.VENDIDO)
+        self.assertFalse(self.lote.publicado_en_catalogo)
+        historial = HistorialEstadoLote.objects.get(lote=self.lote, estado_nuevo=Lote.EstadoComercial.VENDIDO)
+        self.assertIn(venta.codigo_comprobante, historial.motivo)
+        self.assertEqual(historial.usuario_responsable_id, str(self.productor_id))
+
+    def test_ventas_parciales_sucesivas_agotan_el_lote(self):
+        segunda = self.negociacion_en(NegociacionLote.EstadoNegociacion.ACEPTADA, cantidad="250.00")
+        self.vender()
+        self.lote.refresh_from_db()
+        self.assertEqual(self.lote.cantidad, Decimal("250.00"))
+        self.vender(segunda)
+        self.lote.refresh_from_db()
+        self.assertEqual(self.lote.cantidad, Decimal("0.00"))
+        self.assertEqual(self.lote.estado_comercial, Lote.EstadoComercial.VENDIDO)
+        self.assertEqual(VentaLote.objects.filter(lote=self.lote).count(), 2)
+
+    def test_un_lote_vendido_no_admite_nuevas_ventas(self):
+        total = self.negociacion_en(NegociacionLote.EstadoNegociacion.ACEPTADA, cantidad="350.00")
+        self.vender(total)
+        with self.assertRaises(ValidationError) as ctx:
+            self.vender()
+        self.assertIn("lote", ctx.exception.message_dict)
+        self.assertEqual(VentaLote.objects.count(), 1)
+
+    # ---------- HU24-ST4: solo negociaciones aceptadas ----------
+    def test_rechaza_la_venta_en_cualquier_estado_distinto_de_aceptada(self):
+        Estado = NegociacionLote.EstadoNegociacion
+        for estado in (Estado.SOLICITADA, Estado.EN_NEGOCIACION, Estado.RECHAZADA, Estado.CANCELADA):
+            with self.subTest(estado=estado):
+                negociacion = self.negociacion_en(estado)
+                with self.assertRaises(ValidationError) as ctx:
+                    self.vender(negociacion)
+                self.assertIn("negociacion", ctx.exception.message_dict)
+        # La aceptada de base sigue sin venta y el lote intacto
+        self.assertSinEfectos()
+
+    def test_una_negociacion_inexistente_se_rechaza(self):
+        with self.assertRaises(ValidationError) as ctx:
+            registrar_venta_lote(negociacion_id=999999, usuario_actual_id=self.productor_id)
+        self.assertIn("no existe", ctx.exception.message_dict["negociacion"][0])
+
+    def test_no_se_puede_vender_dos_veces_la_misma_negociacion(self):
+        self.vender()
+        with self.assertRaises(ValidationError) as ctx:
+            self.vender()
+        self.assertIn("ya cuenta con una venta", ctx.exception.message_dict["negociacion"][0])
+        self.lote.refresh_from_db()
+        self.assertEqual(self.lote.cantidad, Decimal("250.00"))  # solo se descontó una vez
+        self.assertEqual(VentaLote.objects.count(), 1)
+
+    def test_otro_productor_recibe_permiso_denegado_sin_ver_el_estado(self):
+        en_curso = self.negociacion_en(NegociacionLote.EstadoNegociacion.EN_NEGOCIACION)
+        with self.assertRaises(ValidationError) as ctx:
+            self.vender(en_curso, usuario_actual_id=uuid.uuid4())
+        self.assertIn("permiso", ctx.exception.message_dict)
+        self.assertNotIn("negociacion", ctx.exception.message_dict)
+        self.assertSinEfectos()
+
+    def test_la_cantidad_no_puede_superar_la_acordada(self):
+        with self.assertRaises(ValidationError) as ctx:
+            self.vender(cantidad_kg="100.01")
+        self.assertIn("acordada", ctx.exception.message_dict["cantidad_kg"][0])
+        self.assertSinEfectos()
+
+    def test_la_cantidad_no_puede_superar_el_stock_actual_del_lote(self):
+        Lote.objects.filter(pk=self.lote.pk).update(cantidad=Decimal("50.00"))
+        with self.assertRaises(ValidationError) as ctx:
+            self.vender()
+        self.assertIn("stock disponible", ctx.exception.message_dict["cantidad_kg"][0])
+        self.assertEqual(VentaLote.objects.count(), 0)
+
+    def test_cantidades_y_precios_invalidos_se_rechazan(self):
+        casos = [
+            ("cantidad_kg", {"cantidad_kg": "0"}),
+            ("cantidad_kg", {"cantidad_kg": "-5"}),
+            ("cantidad_kg", {"cantidad_kg": "abc"}),
+            ("cantidad_kg", {"cantidad_kg": "NaN"}),
+            ("precio_unitario_kg", {"precio_unitario_kg": "0"}),
+            ("precio_unitario_kg", {"precio_unitario_kg": "xyz"}),
+            ("precio_unitario_kg", {"precio_unitario_kg": "Infinity"}),
+        ]
+        for campo, extra in casos:
+            with self.subTest(extra=extra):
+                with self.assertRaises(ValidationError) as ctx:
+                    self.vender(**extra)
+                self.assertIn(campo, ctx.exception.message_dict)
+        self.assertSinEfectos()
+
+    def test_las_observaciones_no_pueden_superar_1000_caracteres(self):
+        with self.assertRaises(ValidationError) as ctx:
+            self.vender(observaciones="x" * 1001)
+        self.assertIn("observaciones", ctx.exception.message_dict)
+        self.assertSinEfectos()
+        self.assertEqual(self.vender(observaciones="x" * 1000).observaciones, "x" * 1000)
+
+    def test_un_lote_inactivo_no_admite_ventas(self):
+        Lote.objects.filter(pk=self.lote.pk).update(activo=False)
+        with self.assertRaises(ValidationError) as ctx:
+            self.vender()
+        self.assertIn("lote", ctx.exception.message_dict)
+        self.assertEqual(VentaLote.objects.count(), 0)
+
+    def test_un_intento_rechazado_no_deja_efectos_parciales(self):
+        historial_antes = HistorialEstadoLote.objects.count()
+        with self.assertRaises(ValidationError):
+            self.vender(cantidad_kg="500.00")
+        self.assertSinEfectos()
+        self.assertEqual(HistorialEstadoLote.objects.count(), historial_antes)
+
+    # ---------- integración HU-23 -> HU-24 ----------
+    def test_un_avance_abierto_no_habilita_la_venta_pero_aceptarlo_si(self):
+        otra_manifestacion = ManifestacionInteres.objects.create(
+            lote=self.lote, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("80.00")
+        )
+        registrar_avance_negociacion(
+            manifestacion_id=otra_manifestacion.pk,
+            productor_id=self.productor_id,
+            cantidad_kg="80.00",
+            precio_por_kg="19000.00",
+        )
+        negociacion = NegociacionLote.objects.get(manifestacion_interes=otra_manifestacion)
+        with self.assertRaises(ValidationError):
+            self.vender(negociacion)
+
+        registrar_avance_negociacion(
+            manifestacion_id=otra_manifestacion.pk,
+            productor_id=self.productor_id,
+            estado="ACEPTADA",
+            cantidad_kg="80.00",
+            precio_por_kg="19500.00",
+        )
+        venta = self.vender(negociacion)
+        self.assertEqual(venta.precio_unitario_kg, Decimal("19500.00"))
+        self.assertEqual(venta.precio_total, Decimal("1560000.00"))
+
+    # ---------- API ----------
+    def _post_venta(self, cuerpo):
+        return self.client.post(self.url_venta, data=json.dumps(cuerpo), content_type="application/json")
+
+    def test_api_flujo_completo_avance_aceptado_y_venta_registrada(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        otra = ManifestacionInteres.objects.create(lote=self.lote, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("90.00"))
+        resp_avance = self.client.post(
+            reverse("api_registrar_avance_negociacion", args=[otra.pk]),
+            data=json.dumps({"estado": "ACEPTADA", "cantidad_kg": "90.00", "precio_por_kg": "18500.00"}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_avance.status_code, 201)
+        negociacion_id = resp_avance.json()["avance"]["negociacion_id"]
+
+        resp = self._post_venta({"negociacion_id": negociacion_id})
+        self.assertEqual(resp.status_code, 201)
+        venta = resp.json()["venta"]
+        self.assertEqual(venta["precio_total"], "1665000.00")
+        self.lote.refresh_from_db()
+        self.assertEqual(self.lote.cantidad, Decimal("260.00"))
+
+    def test_api_negociacion_no_aceptada_responde_400(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        en_curso = self.negociacion_en(NegociacionLote.EstadoNegociacion.EN_NEGOCIACION)
+        resp = self._post_venta({"negociacion_id": en_curso.pk})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("negociacion", resp.json()["detalles"])
+        self.assertEqual(VentaLote.objects.count(), 0)
+
+    def test_api_cantidad_mayor_a_la_acordada_responde_400(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        resp = self._post_venta({"negociacion_id": self.negociacion.pk, "cantidad_kg": "120.00"})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("cantidad_kg", resp.json()["detalles"])
+        self.assertSinEfectos()
+
+    def test_api_productor_ajeno_recibe_403_sin_detalle_del_estado(self):
+        _iniciar_sesion_productor(self.client, usuario_id=uuid.uuid4())
+        en_curso = self.negociacion_en(NegociacionLote.EstadoNegociacion.EN_NEGOCIACION)
+        resp = self._post_venta({"negociacion_id": en_curso.pk})
+        self.assertEqual(resp.status_code, 403)
+        self.assertNotIn("negociacion", resp.json()["detalles"])
+
+    def test_api_segunda_venta_de_la_misma_negociacion_responde_400(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        self.assertEqual(self._post_venta({"negociacion_id": self.negociacion.pk}).status_code, 201)
+        resp = self._post_venta({"negociacion_id": self.negociacion.pk})
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(VentaLote.objects.count(), 1)
+
+
+# ==============================================================================
+# Mejora del frontend: panel "Mis Fincas" (KPIs y pendientes) y logo UFPS
+# ==============================================================================
+
+class PanelProductorMisFincasTests(FixtureEstadosLoteBase):
+    """Indicadores del panel del productor, tarjetas de fincas y logo institucional."""
+
+    def _finca_con_gps(self, nombre="Finca Con GPS", productor_id=None):
+        return Finca.objects.create(
+            nombre=nombre,
+            productor_id=productor_id or self.productor_id,
+            municipio=Municipio.objects.filter(nombre="Toledo").first(),
+            latitud=Decimal("7.30000000"),
+            longitud=Decimal("-72.20000000"),
+            activo=True,
+        )
+
+    # ------------------------------ servicio ------------------------------
+    def test_resumen_cuenta_fincas_con_y_sin_gps(self):
+        self._finca_con_gps()
+        resumen = resumen_panel_productor(self.productor_id)
+        self.assertEqual(resumen["total_fincas"], 2)
+        self.assertEqual(resumen["fincas_con_gps"], 1)
+        self.assertEqual(resumen["fincas_sin_gps"], 1)
+
+    def test_resumen_cuenta_lotes_publicados_y_kg_por_repartir(self):
+        publicado = self._lote("LOTEPAN01", self.recoleccion)
+        self._lote("LOTEPAN02", self.recoleccion)
+        Lote.objects.filter(pk=publicado.pk).update(publicado_en_catalogo=True)
+        resumen = resumen_panel_productor(self.productor_id)
+        self.assertEqual(resumen["lotes_publicados"], 1)
+        self.assertEqual(resumen["kg_sin_lotes"], 800.0)
+
+    def test_resumen_cuenta_solo_interesados_nuevos_propios(self):
+        propio = self._lote("LOTEPAN03", self.recoleccion)
+        ajeno_finca = self._finca_con_gps("Finca Vecina", productor_id=uuid.uuid4())
+        ajena_cosecha = Cosecha.objects.create(
+            finca=ajeno_finca, variedad=self.cosecha.variedad, fecha_cosecha=date(2026, 9, 1),
+            cantidad_total=Decimal("500.00"), cantidad_disponible=Decimal("400.00"), activo=True,
+        )
+        ajeno = Lote.objects.create(codigo="LOTEPAN04", cosecha=ajena_cosecha, cantidad=Decimal("100.00"))
+        nueva = ManifestacionInteres.objects.create(lote=propio, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("40.00"))
+        vista = ManifestacionInteres.objects.create(lote=propio, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("20.00"))
+        ManifestacionInteres.objects.create(lote=ajeno, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("30.00"))
+        ManifestacionInteres.objects.filter(pk=vista.pk).update(vista_por_productor=True)
+
+        resumen = resumen_panel_productor(self.productor_id)
+        self.assertEqual(resumen["interesados_nuevos"], 1)
+        self.assertEqual(ManifestacionInteres.objects.filter(pk=nueva.pk, vista_por_productor=False).count(), 1)
+
+    def test_resumen_sin_datos_devuelve_ceros(self):
+        resumen = resumen_panel_productor(uuid.uuid4())
+        self.assertEqual(resumen, {
+            "total_fincas": 0, "fincas_con_gps": 0, "fincas_sin_gps": 0,
+            "lotes_publicados": 0, "interesados_nuevos": 0, "kg_sin_lotes": 0.0,
+        })
+
+    # -------------------------------- vista --------------------------------
+    def test_la_vista_muestra_los_indicadores_y_pendientes(self):
+        lote = self._lote("LOTEPAN05", self.recoleccion)
+        ManifestacionInteres.objects.create(lote=lote, comprador_id=uuid.uuid4(), cantidad_kg=Decimal("40.00"))
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["panel"]["interesados_nuevos"], 1)
+        self.assertContains(resp, "Requiere tu atención")
+        self.assertContains(resp, "Interesados nuevos")
+        self.assertContains(resp, reverse("mis_manifestaciones_interes"))
+        self.assertContains(resp, "Tus predios")
+
+    def test_sin_pendientes_el_panel_indica_que_todo_esta_al_dia(self):
+        Finca.objects.update(latitud=Decimal("7.30000000"), longitud=Decimal("-72.20000000"))
+        Cosecha.objects.update(cantidad_disponible=Decimal("0.00"))
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertContains(resp, "Todo al día")
+
+    def test_con_pendientes_no_dice_que_todo_esta_al_dia(self):
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertNotContains(resp, "Todo al día")
+        self.assertContains(resp, "sin repartir en lotes")
+        self.assertContains(resp, "sin georreferenciación")
+
+    def test_la_tarjeta_de_finca_muestra_su_numero_de_cosechas(self):
+        resp = self.client.get(reverse("mis_fincas"))
+        finca = resp.context["fincas"][0]
+        self.assertEqual(finca.num_cosechas, 1)
+        self.assertContains(resp, "1 cosecha")
+
+    def test_el_estado_vacio_se_mantiene_sin_fincas(self):
+        Cosecha.objects.all().delete()
+        Finca.objects.all().delete()
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertContains(resp, "Todavía no tienes fincas registradas")
+        self.assertNotContains(resp, "Requiere tu atención")
+
+    # ---------------------------------- logo ----------------------------------
+    def test_el_logo_ufps_esta_disponible_como_archivo_estatico(self):
+        from django.contrib.staticfiles import finders
+        self.assertIsNotNone(finders.find("img/logo-ufps.png"))
+
+    def test_el_logo_ufps_aparece_en_el_panel_y_en_el_inicio_de_sesion(self):
+        panel = self.client.get(reverse("mis_fincas"))
+        self.assertContains(panel, "img/logo-ufps.png")
+        self.assertContains(panel, "Universidad Francisco de Paula Santander")
+        login = Client().get(reverse("login"))
+        self.assertContains(login, "img/logo-ufps.png")
+
+
+class CatalogoDisenoVitrinaTests(TestCase):
+    """Rediseño visual del catálogo: hero, filtros flotantes y tarjetas de lote."""
+
+    def setUp(self):
+        self.client = Client()
+        self.url = reverse("catalogo")
+        self.productor_id = uuid.uuid4()
+        mun = Municipio.objects.filter(departamento="Norte de Santander").first() or Municipio.objects.create(
+            codigo="MUN_DIS_01", nombre="Cúcuta", departamento="Norte de Santander", activo=True
+        )
+        finca = Finca.objects.create(
+            nombre="Finca Vitrina", productor_id=self.productor_id, municipio=mun, vereda="La Ingeniera", activo=True
+        )
+        variedad = VariedadCafe.objects.create(nombre="Caturra Vitrina", especie=VariedadCafe.Especie.ARABICA, activo=True)
+        proceso = ProcesoBeneficio.objects.create(codigo="PROC_VIT_01", nombre="Honey Vitrina", orden=1, activo=True)
+        estado = EstadoLote.objects.get_or_create(codigo="PUBLICADO", defaults={"nombre": "Publicado", "activo": True})[0]
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=variedad, fecha_cosecha="2026-09-01",
+            cantidad_total=Decimal("600.00"), cantidad_disponible=Decimal("300.00"), activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-VITRINA-1", cosecha=cosecha, cantidad=Decimal("300.00"), proceso_beneficio=proceso,
+            estado_lote=estado, publicado_en_catalogo=True, precio_referencial=Decimal("25000.00"), activo=True,
+        )
+
+    def test_muestra_hero_con_resumen_del_catalogo(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertIn("cat-hero", html)
+        self.assertIn("1</strong> lote en el catálogo", html)
+        self.assertIn("Trazabilidad verificada", html)
+
+    def test_tarjeta_muestra_datos_del_lote_con_foto_decorativa(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertIn("cat-card", html)
+        self.assertIn("cat-proceso-honey", html)
+        self.assertIn("Lote LOTE-VITRINA-1", html)
+        self.assertIn("Finca Vitrina", html)
+        self.assertIn("Caturra Vitrina", html)
+        self.assertIn("Honey Vitrina", html)
+        self.assertIn("300.00 kg", html)
+        self.assertIn("$25000.00", html)
+
+    def test_lote_sin_precio_muestra_a_convenir(self):
+        Lote.objects.filter(pk=self.lote.pk).update(precio_referencial=None)
+        self.assertContains(self.client.get(self.url), "A convenir")
+
+    def test_ya_no_usa_estilos_azules_por_defecto_de_bootstrap(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertNotIn("bg-primary", html)
+        self.assertNotIn("btn-primary", html)
+        self.assertNotIn("#4f46e5", html)
+
+    def test_conserva_controles_del_formulario_de_filtros(self):
+        html = self.client.get(self.url).content.decode("utf-8")
+        for ident in (
+            "form-filtros-catalogo", "btn-aplicar-filtros", "id_filtro_municipio",
+            "id_filtro_variedad", "id_filtro_proceso", "id_filtro_puntaje_min", "id_filtro_q",
+        ):
+            self.assertIn(ident, html)
+
+    def test_tarjetas_no_reutilizan_fotos_del_resto_del_sitio(self):
+        from django.contrib.staticfiles import finders
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertNotIn("cat-foto-", html)
+        css = open(finders.find("css/styles.css"), encoding="utf-8").read()
+        inicio = css.index(".cat-card-media {")
+        fin = css.index(".cat-proceso-anaerobico")
+        bloque = css[inicio:fin]
+        for foto in ("card-finca", "card-catalogo", "card-trazabilidad", "hero-coffee"):
+            self.assertNotIn(foto, bloque)
+
+
+class CatalogoImagenPorProcesoTests(CatalogoDisenoVitrinaTests):
+    """La foto de cada tarjeta depende del proceso de beneficio del lote."""
+
+    def _proceso(self, nombre):
+        ProcesoBeneficio.objects.filter(pk=self.lote.proceso_beneficio_id).update(nombre=nombre)
+
+    def test_filtro_reconoce_los_procesos_habituales(self):
+        from usuarios.templatetags.catalogo_tags import foto_proceso
+        casos = {
+            "Lavado (Húmedo)": "lavado", "Beneficio húmedo": "lavado", "Washed": "lavado",
+            "Honey (Miel)": "honey", "Miel amarilla": "honey",
+            "Natural": "natural", "Secado natural al sol": "natural",
+            "Anaeróbico": "anaerobico", "Natural anaeróbico": "anaerobico", "Fermentación controlada": "anaerobico",
+            "Descafeinado": "generico", "": "generico", None: "generico",
+        }
+        for nombre, esperado in casos.items():
+            with self.subTest(nombre=nombre):
+                self.assertEqual(foto_proceso(nombre), esperado)
+
+    def test_tarjeta_usa_la_clase_del_proceso(self):
+        for nombre, clase in (
+            ("Lavado (Húmedo)", "cat-proceso-lavado"), ("Honey (Miel)", "cat-proceso-honey"),
+            ("Natural", "cat-proceso-natural"), ("Anaeróbico", "cat-proceso-anaerobico"),
+        ):
+            with self.subTest(nombre=nombre):
+                self._proceso(nombre)
+                self.assertContains(self.client.get(self.url), clase)
+
+    def test_proceso_desconocido_usa_la_imagen_generica(self):
+        self._proceso("Descafeinado")
+        html = self.client.get(self.url).content.decode("utf-8")
+        self.assertIn("cat-proceso-generico", html)
+
+    def test_tarjeta_no_muestra_etiqueta_de_imagen_ilustrativa(self):
+        self.assertNotContains(self.client.get(self.url), "Imagen ilustrativa")
+
+    def test_imagenes_por_proceso_existen_en_estaticos(self):
+        from django.contrib.staticfiles import finders
+        for nombre in ("lavado", "honey", "natural", "anaerobico", "generico"):
+            self.assertIsNotNone(finders.find("img/procesos/%s.jpg" % nombre), nombre)
+
+
+class FlujoProduccionTests(FixtureEstadosLoteBase):
+    """
+    "Trazabilidad de mi producción" en Mis Fincas: flujo por etapa, línea de
+    tiempo por finca y resumen por finca, solo con datos del productor.
+    """
+
+    HOY = date(2026, 11, 28)
+
+    def _resumen(self):
+        return resumen_flujo_produccion(self.productor_id, hoy=self.HOY)
+
+    def _etapas(self, resumen):
+        return {e["codigo"]: e for e in resumen["flujo"]["etapas"]}
+
+    # ------------------------------ servicio ------------------------------
+    def test_cuenta_lotes_y_kilos_por_etapa(self):
+        self._lote("FLJ01", self.recoleccion)
+        self._lote("FLJ02", self.recoleccion)
+        self._lote("FLJ03", self.almacenado)
+        resumen = self._resumen()
+        etapas = self._etapas(resumen)
+        self.assertEqual(etapas["RECOLECCION"]["lotes"], 2)
+        self.assertEqual(etapas["RECOLECCION"]["kg"], Decimal("200.00"))
+        self.assertEqual(etapas["ALMACENADO"]["lotes"], 1)
+        self.assertEqual(etapas["VENDIDO"]["lotes"], 0)
+        self.assertEqual(resumen["flujo"]["kg_cosechados"], Decimal("1000.00"))
+        self.assertEqual(resumen["flujo"]["kg_en_lotes"], Decimal("300.00"))
+        self.assertEqual(resumen["flujo"]["kg_sin_lotear"], Decimal("700.00"))
+        self.assertEqual(resumen["flujo"]["en_lotes_pct"], 30)
+        self.assertEqual(etapas["RECOLECCION"]["porcentaje"], 67)
+
+    def test_usa_el_nombre_del_catalogo_para_cada_etapa(self):
+        self._lote("FLJ04", self.beneficio, etapa_beneficio="LAVADO", fecha_etapa=date(2026, 10, 5))
+        etapas = self._etapas(self._resumen())
+        self.assertEqual(etapas["BENEFICIO"]["nombre"], "En Beneficio")
+        self.assertEqual(etapas["PUBLICADO"]["nombre"], "Publicado")
+
+    def test_el_estado_secado_retirado_cuenta_como_beneficio(self):
+        self._lote("FLJ05", self.secado)
+        etapas = self._etapas(self._resumen())
+        self.assertEqual(etapas["BENEFICIO"]["lotes"], 1)
+
+    def test_lote_sin_estado_va_a_la_etapa_sin_estado(self):
+        Lote.objects.create(codigo="FLJ06", cosecha=self.cosecha, cantidad=Decimal("50.00"))
+        resumen = self._resumen()
+        otra = self._etapas(resumen)["OTRO"]
+        self.assertEqual(otra["nombre"], "Sin estado")
+        self.assertEqual(otra["lotes"], 1)
+
+    def test_lote_vendido_cuenta_en_vendido_aunque_siga_publicado(self):
+        lote = self._lote("FLJ07", self.almacenado)
+        Lote.objects.filter(pk=lote.pk).update(estado_comercial=Lote.EstadoComercial.VENDIDO)
+        etapas = self._etapas(self._resumen())
+        self.assertEqual(etapas["VENDIDO"]["lotes"], 1)
+        self.assertEqual(etapas["ALMACENADO"]["lotes"], 0)
+
+    def test_no_cuenta_lotes_inactivos_ni_de_otros_productores(self):
+        lote = self._lote("FLJ08", self.recoleccion)
+        Lote.objects.filter(pk=lote.pk).update(activo=False)
+        finca = Finca.objects.create(
+            nombre="Finca Ajena Flujo", productor_id=uuid.uuid4(),
+            municipio=Municipio.objects.filter(nombre="Toledo").first(), activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=self.cosecha.variedad, fecha_cosecha=date(2026, 9, 1),
+            cantidad_total=Decimal("700.00"), cantidad_disponible=Decimal("600.00"), activo=True,
+        )
+        Lote.objects.create(codigo="FLJAJENO", cosecha=cosecha, cantidad=Decimal("100.00"),
+                            estado_lote=self.recoleccion)
+        resumen = self._resumen()
+        self.assertEqual(resumen["flujo"]["total_lotes"], 0)
+        self.assertEqual([t["nombre"] for t in resumen["tarjetas"]], ["Finca Estados"])
+
+    def test_sin_cosechas_no_hay_nada_que_mostrar(self):
+        Cosecha.objects.filter(pk=self.cosecha.pk).update(activo=False)
+        resumen = self._resumen()
+        self.assertEqual(resumen["total_cosechas"], 0)
+        self.assertEqual(resumen["linea"]["carriles"], [])
+        self.assertEqual(resumen["tarjetas"], [])
+
+    # --------------------------- línea de tiempo ---------------------------
+    def test_lote_en_recoleccion_tiene_un_tramo_hasta_hoy(self):
+        self._lote("FLJ09", self.recoleccion)
+        carril = self._resumen()["linea"]["carriles"][0]
+        self.assertEqual(carril["finca"], "Finca Estados")
+        lote = carril["lotes"][0]
+        self.assertEqual(lote["codigo"], "FLJ09")
+        self.assertEqual([t["codigo"] for t in lote["tramos"]], ["RECOLECCION"])
+        self.assertIn("1 oct → hoy (58 días)", lote["tramos"][0]["tip"])
+
+    def test_lote_en_beneficio_pasa_por_recoleccion_y_beneficio(self):
+        self._lote("FLJ10", self.beneficio, etapa_beneficio="FERMENTACION", fecha_etapa=date(2026, 10, 5))
+        lote = self._resumen()["linea"]["carriles"][0]["lotes"][0]
+        self.assertEqual([t["codigo"] for t in lote["tramos"]], ["RECOLECCION", "BENEFICIO"])
+        self.assertIn("5 oct → hoy", lote["tramos"][1]["tip"])
+
+    def test_lote_publicado_y_vendido_muestra_hitos(self):
+        lote = self._lote("FLJ11", self.almacenado)
+        publicado = self._estado("PUBLICADO", "Publicado")
+        Lote.objects.filter(pk=lote.pk).update(
+            estado_lote=publicado, publicado_en_catalogo=True,
+            creado_en=timezone.make_aware(datetime(2026, 10, 2, 9, 0)),
+            fecha_publicacion=timezone.make_aware(datetime(2026, 11, 10, 9, 0)),
+        )
+        carril = self._resumen()["linea"]["carriles"][0]
+        fila = carril["lotes"][0]
+        self.assertEqual([h["tipo"] for h in fila["hitos"]], ["publicado"])
+        self.assertIn("10 nov", fila["hitos"][0]["tip"])
+        self.assertEqual(fila["tramos"][-1]["codigo"], "PUBLICADO")
+
+    def test_marca_los_lotes_que_llevan_mas_de_30_dias_en_una_etapa_previa(self):
+        self._lote("FLJ12", self.recoleccion)
+        resumen = self._resumen()
+        self.assertEqual(resumen["kpis"]["atencion"], 1)
+        fila = resumen["linea"]["carriles"][0]["lotes"][0]
+        self.assertTrue(fila["alerta"])
+        self.assertEqual(fila["alerta_texto"], "58 d en Recolección")
+        reciente = resumen_flujo_produccion(self.productor_id, hoy=date(2026, 10, 20))
+        self.assertEqual(reciente["kpis"]["atencion"], 0)
+
+    def test_posiciones_estan_entre_0_y_100(self):
+        self._lote("FLJ13", self.recoleccion)
+        linea = self._resumen()["linea"]
+        self.assertTrue(0 <= linea["hoy_pct"] <= 100)
+        tramo = linea["carriles"][0]["lotes"][0]["tramos"][0]
+        self.assertTrue(0 <= tramo["izquierda"] <= 100)
+        self.assertEqual(linea["meses"][0]["nombre"], "Sep")
+
+    # ---------------------------- tarjetas y tabla ----------------------------
+    def test_tarjeta_de_finca_resume_kilos_lotes_y_procesos(self):
+        self._lote("FLJ14", self.recoleccion)
+        tarjeta = self._resumen()["tarjetas"][0]
+        self.assertEqual(tarjeta["nombre"], "Finca Estados")
+        self.assertEqual(tarjeta["ubicacion"], "Toledo, Norte de Santander")
+        self.assertEqual(tarjeta["kg_cosechados_texto"], "1.000")
+        self.assertEqual(tarjeta["en_lotes_pct"], 10)
+        self.assertEqual(tarjeta["lotes"], 1)
+        self.assertEqual(tarjeta["ultima_cosecha_texto"], "1 oct")
+        self.assertEqual(tarjeta["procesos"][0]["nombre"], "Lavado Estados")
+        codigos = [p["codigo"] for p in tarjeta["partes"]]
+        self.assertEqual(codigos, ["RECOLECCION", "SINLOTEAR"])
+
+    def test_tabla_lista_cada_lote_con_su_etapa(self):
+        self._lote("FLJ15", self.recoleccion)
+        fila = self._resumen()["tabla"][0]
+        self.assertEqual(fila["codigo"], "FLJ15")
+        self.assertEqual(fila["etapa"], "Recolección")
+        self.assertEqual(fila["dias"], 58)
+        self.assertTrue(fila["atencion"])
+
+    def test_formato_de_kilos_con_separador_de_miles(self):
+        from fincas.services import _kg_texto
+        self.assertEqual(_kg_texto(Decimal("12345.50")), "12.345,5")
+        self.assertEqual(_kg_texto(Decimal("1000")), "1.000")
+        self.assertEqual(_kg_texto(Decimal("0.25")), "0,25")
+
+    # ------------------------------- pantalla -------------------------------
+    def test_mis_fincas_dibuja_flujo_linea_de_tiempo_y_tarjetas(self):
+        self._lote("FLJ16", self.recoleccion)
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertContains(resp, "Trazabilidad de mi producción")
+        self.assertContains(resp, "Cómo va tu producción")
+        self.assertContains(resp, "Línea de tiempo de tus lotes")
+        self.assertContains(resp, "Resumen por finca")
+        self.assertContains(resp, "tz-etapa-recoleccion")
+        self.assertContains(resp, "FLJ16")
+        self.assertContains(resp, "trazabilidad_flujo.js")
+        self.assertContains(resp, "Ver los lotes como tabla")
+
+    def test_mis_fincas_ya_no_carga_chartjs_ni_los_canvas(self):
+        self._lote("FLJ17", self.recoleccion)
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertNotContains(resp, "chart.umd")
+        self.assertNotContains(resp, "<canvas")
+        self.assertNotContains(resp, "grafico-kg-cosecha")
+
+    def test_mis_fincas_no_muestra_datos_de_otro_productor(self):
+        self._lote("FLJ18", self.recoleccion)
+        finca = Finca.objects.create(
+            nombre="Finca Vecina Flujo", productor_id=uuid.uuid4(),
+            municipio=Municipio.objects.filter(nombre="Toledo").first(), activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=self.cosecha.variedad, fecha_cosecha=date(2026, 9, 1),
+            cantidad_total=Decimal("700.00"), cantidad_disponible=Decimal("600.00"), activo=True,
+        )
+        Lote.objects.create(codigo="FLJVECINO", cosecha=cosecha, cantidad=Decimal("100.00"),
+                            estado_lote=self.recoleccion)
+        resp = self.client.get(reverse("mis_fincas"))
+        self.assertNotContains(resp, "Finca Vecina Flujo")
+        self.assertNotContains(resp, "FLJVECINO")
+
+    def test_posiciones_css_usan_punto_decimal(self):
+        self._lote("FLJ19", self.recoleccion)
+        html = self.client.get(reverse("mis_fincas")).content.decode()
+        self.assertNotRegex(html, r"style=\"left: \d+,\d+%")
+        self.assertNotRegex(html, r"flex: \d+,\d+ 1 0")
+
+
+@patch("usuarios.templatetags.rbac_tags.usuario_tiene_permiso", return_value=False)
+@patch("usuarios.permissions.usuario_tiene_permiso", return_value=True)
+class MunicipiosDelProductorTests(TestCase):
+    """El productor solo ve los municipios donde tiene fincas; el administrador ve todo el catálogo."""
+
+    def setUp(self):
+        Municipio.objects.all().delete()
+        self.factory = RequestFactory()
+        self.url = reverse("admin_municipios")
+        self.cucuta = Municipio.objects.create(codigo="54001", nombre="Cúcuta", departamento="Norte de Santander", activo=True)
+        self.pamplona = Municipio.objects.create(codigo="54518", nombre="Pamplona", departamento="Norte de Santander", activo=True)
+        self.tibu = Municipio.objects.create(codigo="54810", nombre="Tibú", departamento="Norte de Santander", activo=False)
+        self.bucaramanga = Municipio.objects.create(codigo="68001", nombre="Bucaramanga", departamento="Santander", activo=True)
+        self.productor_id = uuid.uuid4()
+        self.otro_id = uuid.uuid4()
+        Finca.objects.create(nombre="Mi Finca Uno", municipio=self.cucuta, productor_id=self.productor_id, activo=True)
+        Finca.objects.create(nombre="Mi Finca Dos", municipio=self.cucuta, productor_id=self.productor_id, activo=True)
+        Finca.objects.create(nombre="Mi Finca Tibú", municipio=self.tibu, productor_id=self.productor_id, activo=True)
+        Finca.objects.create(nombre="Finca Ajena Cúcuta", municipio=self.cucuta, productor_id=self.otro_id, activo=True)
+        Finca.objects.create(nombre="Finca Ajena Pamplona", municipio=self.pamplona, productor_id=self.otro_id, activo=True)
+        Finca.objects.create(nombre="Mi Finca Cerrada", municipio=self.bucaramanga, productor_id=self.productor_id, activo=False)
+
+    def _get(self, rol="PRODUCTOR", usuario_id=None, query=""):
+        request = self.factory.get(self.url + query)
+        request.user = type("U", (), {"is_authenticated": True, "username": "x", "first_name": "X"})()
+        sesion = {"rol": rol}
+        if usuario_id:
+            sesion["usuario_id"] = str(usuario_id)
+        request.session = sesion
+        request._messages = FallbackStorage(request)
+        from fincas.views import admin_municipios_view
+        return admin_municipios_view(request)
+
+    def test_productor_solo_ve_los_municipios_donde_tiene_fincas(self, _perm, _tag):
+        respuesta = self._get(usuario_id=self.productor_id)
+        self.assertEqual(respuesta.status_code, 200)
+        contenido = respuesta.content.decode()
+        self.assertIn("54001", contenido)
+        self.assertIn("54810", contenido)
+        self.assertNotIn("54518", contenido)
+        self.assertNotIn("68001", contenido)
+
+    def test_productor_cuenta_solo_sus_fincas(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id).content.decode()
+        self.assertIn("2 finca(s) registrada(s)", contenido)
+        self.assertNotIn("3 finca(s) registrada(s)", contenido)
+
+    def test_metricas_del_productor_son_propias(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id).content.decode()
+        self.assertIn("Mis municipios", contenido)
+        self.assertIn("Mis fincas", contenido)
+        self.assertNotIn("Total Municipios", contenido)
+
+    def test_productor_solo_ve_sus_departamentos_en_el_filtro(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id).content.decode()
+        self.assertIn('<option value="Norte de Santander"', contenido)
+        self.assertNotIn('<option value="Santander"', contenido)
+
+    def test_productor_sin_fincas_ve_un_estado_vacio_amable(self, _perm, _tag):
+        contenido = self._get(usuario_id=uuid.uuid4()).content.decode()
+        self.assertIn("Aún no tienes fincas registradas", contenido)
+        self.assertNotIn("54001", contenido)
+
+    def test_productor_sin_sesion_de_usuario_no_ve_municipios(self, _perm, _tag):
+        contenido = self._get().content.decode()
+        for codigo in ("54001", "54518", "54810", "68001"):
+            self.assertNotIn(codigo, contenido)
+
+    def test_filtros_del_productor_no_amplian_su_alcance(self, _perm, _tag):
+        contenido = self._get(usuario_id=self.productor_id, query="?q=Pamplona").content.decode()
+        self.assertNotIn("54518", contenido)
+        contenido = self._get(usuario_id=self.productor_id, query="?departamento=Santander").content.decode()
+        self.assertNotIn("Bucaramanga", contenido)
+
+    def test_administrador_sigue_viendo_todo_el_catalogo(self, _perm, _tag):
+        contenido = self._get(rol="ADMINISTRADOR", usuario_id=uuid.uuid4()).content.decode()
+        for nombre in ("Cúcuta", "Pamplona", "Tibú", "Bucaramanga"):
+            self.assertIn(nombre, contenido)
+        self.assertIn("Total Municipios", contenido)
 
 
 # ==============================================================================
@@ -13094,3 +13933,1868 @@ class HU25ST6HistorialComercialFuncionalTests(TestCase):
             negociacion.delete()
 
 
+class HU28ST2RequisitosTrazabilidadTests(TestCase):
+    """HU28-ST2 / SCRUM-300: requisitos mínimos de trazabilidad para publicación."""
+
+    def test_lista_requisitos_cubre_origen_cosecha_beneficio_y_calidad(self):
+        requisitos = obtener_requisitos_minimos_trazabilidad_lote()
+        codigos = {requisito["codigo"] for requisito in requisitos}
+
+        self.assertIn("lote_activo", codigos)
+        self.assertIn("cantidad_disponible", codigos)
+        self.assertIn("cosecha_activa", codigos)
+        self.assertIn("origen_finca_activa", codigos)
+        self.assertIn("municipio_origen", codigos)
+        self.assertIn("variedad_cosecha", codigos)
+        self.assertIn("proceso_beneficio", codigos)
+        self.assertIn("etapas_beneficio", codigos)
+        self.assertIn("registro_calidad", codigos)
+        self.assertIn("datos_fisicos_sensoriales", codigos)
+
+    def test_requisitos_incluyen_mensajes_y_rutas_de_captura(self):
+        requisitos = obtener_requisitos_minimos_trazabilidad_lote()
+
+        for requisito in requisitos:
+            with self.subTest(codigo=requisito["codigo"]):
+                self.assertIn("seccion", requisito)
+                self.assertIn("campo", requisito)
+                self.assertIn("mensaje", requisito)
+                self.assertIn("ruta_captura", requisito)
+                self.assertTrue(requisito["obligatorio"])
+
+    def test_lista_requisitos_es_inmutable_para_la_integracion(self):
+        requisitos = obtener_requisitos_minimos_trazabilidad_lote()
+
+        self.assertIsInstance(requisitos, tuple)
+        with self.assertRaises(AttributeError):
+            requisitos.append({"codigo": "extra"})
+
+
+class HU28ST5EvaluadorCompletitudTrazabilidadTests(TestCase):
+    """HU28-ST5 / SCRUM-303: evaluación reutilizable de trazabilidad del lote."""
+
+    def setUp(self):
+        self.productor_id = uuid.uuid4()
+        self.municipio = Municipio.objects.create(
+            codigo="HU28-ST5-MUN",
+            nombre="Municipio HU28 ST5",
+            departamento="Norte de Santander",
+        )
+        self.finca = Finca.objects.create(
+            nombre="Finca Evaluador HU28",
+            productor_id=self.productor_id,
+            municipio=self.municipio,
+            activo=True,
+            latitud=Decimal("7.900000"),
+            longitud=Decimal("-72.500000"),
+        )
+        self.variedad = VariedadCafe.objects.create(
+            nombre="Castillo HU28",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+        self.proceso = ProcesoBeneficio.objects.create(
+            codigo="HU28-LAVADO",
+            nombre="Lavado",
+            activo=True,
+        )
+        self.cosecha = Cosecha.objects.create(
+            finca=self.finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 20),
+            cantidad_total=Decimal("100.00"),
+            cantidad_disponible=Decimal("100.00"),
+            activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-HU28-ST5",
+            cosecha=self.cosecha,
+            cantidad=Decimal("50.00"),
+            proceso_beneficio=self.proceso,
+            activo=True,
+        )
+
+    def test_lote_sin_beneficio_niccalidad_detecta_campos_faltantes(self):
+        evaluacion = evaluar_completitud_trazabilidad_lote(self.lote)
+
+        self.assertFalse(evaluacion["cumple_requisitos_minimos"])
+        self.assertFalse(evaluacion["publicacion_permitida"])
+        codigos = {faltante["codigo"] for faltante in evaluacion["faltantes"]}
+        self.assertIn("etapas_beneficio", codigos)
+        self.assertIn("registro_calidad", codigos)
+
+    def test_lote_sin_calidad_pero_con_etapas_permite_detectarla(self):
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 11, 21),
+        )
+
+        evaluacion = evaluar_completitud_trazabilidad_lote(self.lote)
+
+        codigos = {faltante["codigo"] for faltante in evaluacion["faltantes"]}
+        self.assertNotIn("etapas_beneficio", codigos)
+        self.assertIn("registro_calidad", codigos)
+        self.assertIn("datos_fisicos_sensoriales", codigos)
+
+    def test_lote_completo_aprueba_requisitos_y_alcanza_100(self):
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 11, 21),
+        )
+        CaracteristicasCalidad.objects.create(
+            lote=self.lote,
+            humedad=Decimal("11.50"),
+            puntaje_taza=Decimal("86.50"),
+            perfil_sensorial="Chocolate y frutos rojos",
+        )
+
+        evaluacion = evaluar_completitud_trazabilidad_lote(self.lote)
+
+        self.assertTrue(evaluacion["cumple_requisitos_minimos"])
+        self.assertTrue(evaluacion["publicacion_permitida"])
+        self.assertEqual(evaluacion["porcentaje"], 100)
+        self.assertEqual(evaluacion["faltantes"], [])
+
+
+class HU28ST3ContenidoAlertaTrazabilidadTests(TestCase):
+    """HU28-ST3 / SCRUM-301: payload de alerta y enlaces de captura."""
+
+    def setUp(self):
+        self.municipio = Municipio.objects.create(
+            codigo="HU28-ST3-MUN",
+            nombre="Municipio HU28 ST3",
+            departamento="Norte de Santander",
+        )
+        self.finca = Finca.objects.create(
+            nombre="Finca Alerta HU28",
+            productor_id=uuid.uuid4(),
+            municipio=self.municipio,
+            activo=True,
+            latitud=Decimal("7.900000"),
+            longitud=Decimal("-72.500000"),
+        )
+        self.variedad = VariedadCafe.objects.create(
+            nombre="Castillo HU28 ST3",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+        self.proceso = ProcesoBeneficio.objects.create(
+            codigo="HU28-ST3-LAVADO",
+            nombre="Lavado",
+            activo=True,
+        )
+        self.cosecha = Cosecha.objects.create(
+            finca=self.finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 20),
+            cantidad_total=Decimal("100.00"),
+            cantidad_disponible=Decimal("100.00"),
+            activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-HU28-ST3",
+            cosecha=self.cosecha,
+            cantidad=Decimal("50.00"),
+            proceso_beneficio=self.proceso,
+            activo=True,
+        )
+
+    def test_alerta_lista_etapas_calidad_mensajes_y_enlaces(self):
+        alerta = construir_alerta_trazabilidad_lote(self.lote)
+
+        self.assertEqual(alerta["tipo"], "TRAZABILIDAD_INCOMPLETA")
+        self.assertFalse(alerta["puede_publicar"])
+        self.assertIn("no puede publicarse", alerta["mensaje"])
+        codigos = {item["codigo"] for item in alerta["alertas"]}
+        self.assertIn("etapas_beneficio", codigos)
+        self.assertIn("registro_calidad", codigos)
+        self.assertIn("datos_fisicos_sensoriales", codigos)
+
+        for item in alerta["alertas"]:
+            self.assertTrue(item["mensaje"])
+            self.assertTrue(item["seccion"])
+            self.assertTrue(item["campo"])
+            self.assertTrue(item["enlace_captura"].startswith("/"))
+
+    def test_alerta_completa_no_reporta_campos_faltantes(self):
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 11, 21),
+        )
+        CaracteristicasCalidad.objects.create(
+            lote=self.lote,
+            humedad=Decimal("11.50"),
+            puntaje_taza=Decimal("86.50"),
+        )
+
+        alerta = construir_alerta_trazabilidad_lote(self.lote)
+
+        self.assertEqual(alerta["tipo"], "TRAZABILIDAD_COMPLETA")
+        self.assertTrue(alerta["puede_publicar"])
+        self.assertEqual(alerta["alertas"], [])
+        self.assertEqual(alerta["campos_faltantes"], [])
+
+
+class HU28ST1IntegracionPublicacionAlertaTests(TestCase):
+    """HU28-ST1 / SCRUM-299: bloqueo e integración de alertas en publicación."""
+
+    def setUp(self):
+        self.productor_id = uuid.uuid4()
+        self.municipio = Municipio.objects.create(
+            codigo="HU28-ST1-MUN",
+            nombre="Municipio HU28 ST1",
+            departamento="Norte de Santander",
+        )
+        self.finca = Finca.objects.create(
+            nombre="Finca Publicacion HU28",
+            productor_id=self.productor_id,
+            municipio=self.municipio,
+            activo=True,
+            latitud=Decimal("7.900000"),
+            longitud=Decimal("-72.500000"),
+        )
+        self.variedad = VariedadCafe.objects.create(
+            nombre="Castillo HU28 ST1",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+        self.proceso = ProcesoBeneficio.objects.create(
+            codigo="HU28-ST1-LAVADO",
+            nombre="Lavado",
+            activo=True,
+        )
+        self.cosecha = Cosecha.objects.create(
+            finca=self.finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 20),
+            cantidad_total=Decimal("100.00"),
+            cantidad_disponible=Decimal("100.00"),
+            activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-HU28-ST1",
+            cosecha=self.cosecha,
+            cantidad=Decimal("50.00"),
+            proceso_beneficio=self.proceso,
+            activo=True,
+        )
+        self._parche_rbac_productor = patch(
+            "usuarios.permissions.usuario_tiene_permiso", return_value=True
+        )
+        self._parche_rbac_productor.start()
+        self.addCleanup(self._parche_rbac_productor.stop)
+        self._parche_rbac_nav = patch(
+            "usuarios.templatetags.rbac_tags.usuario_tiene_permiso", return_value=True
+        )
+        self._parche_rbac_nav.start()
+        self.addCleanup(self._parche_rbac_nav.stop)
+
+    def test_publicacion_incompleta_deniega_y_mantiene_lote_privado(self):
+        with self.assertRaises(ValidationError) as ctx:
+            publicar_lote_en_catalogo(
+                lote_id=self.lote.pk,
+                productor_id=self.productor_id,
+            )
+
+        self.assertIn("publicacion", ctx.exception.message_dict)
+        self.lote.refresh_from_db()
+        self.assertFalse(self.lote.publicado_en_catalogo)
+
+    def test_detalle_muestra_alerta_con_enlaces_de_captura(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+
+        respuesta = self.client.get(
+            reverse("lote_detalle", kwargs={"pk": self.lote.pk})
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "alerta-trazabilidad")
+        self.assertContains(respuesta, "Información de trazabilidad incompleta")
+        self.assertContains(respuesta, "Completar")
+
+    def test_alerta_lote_sin_calidad_identifica_enlace_calidad(self):
+        EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 11, 21),
+        )
+
+        alerta = construir_alerta_trazabilidad_lote(self.lote)
+        codigos = {item["codigo"] for item in alerta["alertas"]}
+
+        self.assertIn("registro_calidad", codigos)
+        self.assertIn("datos_fisicos_sensoriales", codigos)
+        enlaces = [item["enlace_captura"] for item in alerta["alertas"]]
+        self.assertTrue(
+            any(reverse("lote_calidad", kwargs={"pk": self.lote.pk}) in enlace for enlace in enlaces)
+        )
+
+
+class HU28ST4PruebasCompletitudTrazabilidadTests(TestCase):
+    """HU28-ST4 / SCRUM-302: detección de faltantes y publicación completa."""
+
+    def setUp(self):
+        self.productor_id = uuid.uuid4()
+        municipio = Municipio.objects.create(
+            codigo="HU28-ST4-MUN",
+            nombre="Municipio HU28 ST4",
+            departamento="Norte de Santander",
+        )
+        finca = Finca.objects.create(
+            nombre="Finca Pruebas HU28",
+            productor_id=self.productor_id,
+            municipio=municipio,
+            activo=True,
+            latitud=Decimal("7.900000"),
+            longitud=Decimal("-72.500000"),
+        )
+        variedad = VariedadCafe.objects.create(
+            nombre="Castillo HU28 ST4",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca,
+            variedad=variedad,
+            fecha_cosecha=date(2026, 11, 20),
+            cantidad_total=Decimal("100.00"),
+            cantidad_disponible=Decimal("100.00"),
+            activo=True,
+        )
+        proceso = ProcesoBeneficio.objects.create(
+            codigo="HU28-ST4-LAVADO",
+            nombre="Lavado",
+            activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-HU28-ST4",
+            cosecha=cosecha,
+            cantidad=Decimal("50.00"),
+            proceso_beneficio=proceso,
+            activo=True,
+        )
+
+    def _registrar_etapa_beneficio(self):
+        return EtapaBeneficio.objects.create(
+            lote=self.lote,
+            etapa=EtapaBeneficio.TipoEtapa.DESPULPADO,
+            fecha=date(2026, 11, 21),
+        )
+
+    def test_lote_sin_beneficio_informa_el_requisito_exacto(self):
+        CaracteristicasCalidad.objects.create(
+            lote=self.lote,
+            humedad=Decimal("11.50"),
+            puntaje_taza=Decimal("86.50"),
+        )
+
+        alerta = construir_alerta_trazabilidad_lote(self.lote)
+
+        self.assertFalse(alerta["puede_publicar"])
+        self.assertEqual(
+            alerta["campos_faltantes"],
+            ["El lote debe tener al menos una etapa de beneficio registrada."],
+        )
+
+    def test_lote_sin_calidad_informa_los_requisitos_exactos(self):
+        self._registrar_etapa_beneficio()
+
+        alerta = construir_alerta_trazabilidad_lote(self.lote)
+
+        self.assertFalse(alerta["puede_publicar"])
+        self.assertEqual(
+            alerta["campos_faltantes"],
+            [
+                "El lote debe tener un registro de características físicas y sensoriales.",
+                "La calidad debe incluir puntaje en taza o porcentaje de humedad.",
+            ],
+        )
+
+    def test_lote_parcialmente_completo_detalla_el_parametro_de_calidad_faltante(self):
+        self._registrar_etapa_beneficio()
+        CaracteristicasCalidad.objects.create(
+            lote=self.lote,
+            perfil_sensorial="Chocolate y frutos rojos",
+        )
+
+        alerta = construir_alerta_trazabilidad_lote(self.lote)
+
+        self.assertFalse(alerta["puede_publicar"])
+        self.assertEqual(
+            alerta["campos_faltantes"],
+            ["La calidad debe incluir puntaje en taza o porcentaje de humedad."],
+        )
+
+    def test_lote_completo_al_cien_por_ciento_se_publica(self):
+        self._registrar_etapa_beneficio()
+        CaracteristicasCalidad.objects.create(
+            lote=self.lote,
+            humedad=Decimal("11.50"),
+            puntaje_taza=Decimal("86.50"),
+            perfil_sensorial="Chocolate y frutos rojos",
+        )
+
+        evaluacion = evaluar_completitud_trazabilidad_lote(self.lote)
+        self.assertEqual(evaluacion["porcentaje"], 100)
+        self.assertTrue(evaluacion["publicacion_permitida"])
+        self.assertEqual(evaluacion["faltantes"], [])
+
+        lote_publicado = publicar_lote_en_catalogo(
+            lote_id=self.lote.pk,
+            productor_id=self.productor_id,
+        )
+
+        self.assertTrue(lote_publicado.publicado_en_catalogo)
+        self.assertIsNotNone(lote_publicado.fecha_publicacion)
+
+
+# ==============================================================================
+# HU-26 (SCRUM-235): DASHBOARD DE INDICADORES DE TRAZABILIDAD Y COMERCIALIZACION
+# ==============================================================================
+
+
+class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
+    """
+    Suite de Pruebas Automatizadas para HU-26 / SCRUM-235 / HU26-ST2 (SCRUM-286).
+    Certifica la definición formal, fórmulas matemáticas, estructura del DTO analítico,
+    aislamiento RBAC y filtros para indicadores de trazabilidad y comercialización.
+    """
+
+    def setUp(self):
+        from fincas.services import (
+            obtener_metricas_dashboard,
+            obtener_indicadores_dashboard,
+            registrar_venta_lote,
+        )
+        self.obtener_metricas_dashboard = staticmethod(obtener_metricas_dashboard)
+        self.obtener_indicadores_dashboard = staticmethod(obtener_indicadores_dashboard)
+        self.registrar_venta_lote = staticmethod(registrar_venta_lote)
+
+        self.productor_a_id = uuid.uuid4()
+        self.productor_b_id = uuid.uuid4()
+        self.comprador_id = uuid.uuid4()
+
+        self.muni_toledo = Municipio.objects.filter(
+            nombre="Toledo", departamento="Norte de Santander"
+        ).first()
+        if not self.muni_toledo:
+            self.muni_toledo = Municipio.objects.create(
+                codigo="MUN-TOLEDO-ST2",
+                nombre="Toledo",
+                departamento="Norte de Santander",
+                activo=True,
+            )
+
+        self.muni_pamplona = Municipio.objects.filter(
+            nombre="Pamplona", departamento="Norte de Santander"
+        ).first()
+        if not self.muni_pamplona:
+            self.muni_pamplona = Municipio.objects.create(
+                codigo="MUN-PAMPLONA-ST2",
+                nombre="Pamplona",
+                departamento="Norte de Santander",
+                activo=True,
+            )
+
+        self.variedad = VariedadCafe.objects.create(
+            nombre="Castillo ST2",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+
+        self.proceso = ProcesoBeneficio.objects.create(
+            codigo="LAV_ST2",
+            nombre="Lavado ST2",
+            activo=True,
+        )
+
+    def test_estructura_dto_indicadores_dashboard_en_sistema_vacio(self):
+        """
+        Certifica que el DTO retornado cumpla rigurosamente con la estructura esperada
+        y maneje colecciones vacías con valores por defecto seguros (sin divisiones por cero).
+        """
+        data = self.obtener_metricas_dashboard(usuario=None)
+
+        # Secciones principales
+        self.assertIn("rol_usuario", data)
+        self.assertIn("es_asociacion_o_admin", data)
+        self.assertIn("resumen_general", data)
+        self.assertIn("indicadores_trazabilidad", data)
+        self.assertIn("indicadores_comercializacion", data)
+        self.assertIn("distribucion_regional", data)
+        self.assertIn("filtros_aplicados", data)
+
+        # Claves de trazabilidad
+        traz = data["indicadores_trazabilidad"]
+        self.assertEqual(traz["total_lotes_trazables"], 0)
+        self.assertEqual(traz["distribucion_etapas"]["cosecha"], 0)
+        self.assertEqual(traz["distribucion_etapas"]["despulpado"], 0)
+        self.assertEqual(traz["distribucion_etapas"]["fermentacion"], 0)
+        self.assertEqual(traz["distribucion_etapas"]["lavado"], 0)
+        self.assertEqual(traz["distribucion_etapas"]["secado"], 0)
+        self.assertEqual(traz["porcentaje_completitud_promedio"], 0.0)
+        self.assertEqual(traz["puntaje_catacion_promedio"], 0.0)
+        self.assertEqual(traz["lotes_con_evaluacion_calidad"], 0)
+        self.assertEqual(traz["lotes_con_qr_generado"], 0)
+
+        # Claves de comercialización
+        com = data["indicadores_comercializacion"]
+        self.assertEqual(com["volumen_total_producido_kg"], 0.0)
+        self.assertEqual(com["volumen_disponible_catalogo_kg"], 0.0)
+        self.assertEqual(com["volumen_vendido_kg"], 0.0)
+        self.assertEqual(com["ingresos_totales_cop"], 0.0)
+        self.assertEqual(com["precio_promedio_kg_cop"], 0.0)
+        self.assertEqual(com["total_ventas_concretadas"], 0)
+        self.assertEqual(com["tasa_conversion_ventas_pct"], 0.0)
+
+    def test_calculo_indicadores_trazabilidad_con_etapas_y_calidad(self):
+        """
+        Valida que el cálculo de completitud de trazabilidad, distribución de etapas
+        y promedio SCA sea exacto cuando se registran etapas y calidad de café.
+        """
+        finca = Finca.objects.create(
+            nombre="Finca La Trazabilidad",
+            productor_id=self.productor_a_id,
+            municipio=self.muni_toledo,
+            latitud=Decimal("7.3100"),
+            longitud=Decimal("-72.4800"),
+            activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 10, 15),
+            cantidad_total=Decimal("800.00"),
+            cantidad_disponible=Decimal("300.00"),
+            activo=True,
+        )
+        lote = Lote.objects.create(
+            cosecha=cosecha,
+            codigo="LOTE-TRAZ-ST2-01",
+            cantidad=Decimal("500.00"),
+            proceso_beneficio=self.proceso,
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # Registrar las 4 etapas de beneficio
+        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.DESPULPADO, fecha=date(2026, 10, 16), activo=True)
+        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.FERMENTACION, fecha=date(2026, 10, 17), activo=True)
+        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.LAVADO, fecha=date(2026, 10, 18), activo=True)
+        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.SECADO, fecha=date(2026, 10, 19), activo=True)
+
+        # Registrar calidad física y sensorial con 87.50 SCA
+        CaracteristicasCalidad.objects.create(
+            lote=lote,
+            puntaje_taza=Decimal("87.50"),
+            humedad=Decimal("11.00"),
+            merma=Decimal("1.50"),
+        )
+
+        # El código QR se genera automáticamente al persistir el lote (HU-18)
+        self.assertTrue(CodigoQRLote.objects.filter(lote=lote).exists())
+
+        data = self.obtener_metricas_dashboard(usuario=self.productor_a_id)
+        traz = data["indicadores_trazabilidad"]
+
+        self.assertEqual(traz["total_lotes_trazables"], 1)
+        self.assertEqual(traz["distribucion_etapas"]["cosecha"], 1)
+        self.assertEqual(traz["distribucion_etapas"]["despulpado"], 1)
+        self.assertEqual(traz["distribucion_etapas"]["fermentacion"], 1)
+        self.assertEqual(traz["distribucion_etapas"]["lavado"], 1)
+        self.assertEqual(traz["distribucion_etapas"]["secado"], 1)
+        self.assertEqual(traz["puntaje_catacion_promedio"], 87.50)
+        self.assertEqual(traz["lotes_con_evaluacion_calidad"], 1)
+        self.assertEqual(traz["lotes_con_qr_generado"], 1)
+
+        # 40 (base) + 10 (georref) + 15 (proceso) + 15 (etapas) + 20 (calidad) = 100.0%
+        self.assertEqual(traz["porcentaje_completitud_promedio"], 100.0)
+
+    def test_calculo_indicadores_comercializacion_y_conversion_negociaciones(self):
+        """
+        Valida que el volumen producido, vendido, saldo de catálogo, ingresos COP
+        y tasa de conversión de ventas se calculen con precisión matemática.
+        """
+        finca = Finca.objects.create(
+            nombre="Finca Comercial",
+            productor_id=self.productor_a_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 1),
+            cantidad_total=Decimal("1000.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        lote = Lote.objects.create(
+            cosecha=cosecha,
+            codigo="LOTE-COM-ST2-01",
+            cantidad=Decimal("1000.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # 2 negociaciones: 1 aceptada (250 kg a $20,000 COP) y 1 rechazada (100 kg)
+        neg_aceptada = NegociacionLote.objects.create(
+            lote=lote,
+            comprador_id=self.comprador_id,
+            cantidad_kg=Decimal("250.00"),
+            precio_propuesto_por_kg=Decimal("20000.00"),
+            precio_acordado_por_kg=Decimal("20000.00"),
+            estado=NegociacionLote.EstadoNegociacion.ACEPTADA,
+        )
+        NegociacionLote.objects.create(
+            lote=lote,
+            comprador_id=self.comprador_id,
+            cantidad_kg=Decimal("100.00"),
+            precio_propuesto_por_kg=Decimal("19000.00"),
+            estado=NegociacionLote.EstadoNegociacion.RECHAZADA,
+        )
+
+        # Formalizar venta atómica
+        venta = self.registrar_venta_lote(
+            negociacion_id=neg_aceptada.pk,
+            usuario_actual_id=self.productor_a_id,
+        )
+        self.assertIsNotNone(venta.pk)
+
+        data = self.obtener_metricas_dashboard(usuario=self.productor_a_id)
+        com = data["indicadores_comercializacion"]
+
+        # Volumen vendido: 250.0 kg
+        self.assertEqual(com["volumen_vendido_kg"], 250.0)
+        # Ingresos totales: 250 * 20,000 = $5,000,000 COP
+        self.assertEqual(com["ingresos_totales_cop"], 5000000.0)
+        # Precio promedio por kg: $20,000 COP
+        self.assertEqual(com["precio_promedio_kg_cop"], 20000.0)
+        # Saldo remanente en catálogo: 1000 - 250 = 750.0 kg
+        self.assertEqual(com["volumen_disponible_catalogo_kg"], 750.0)
+        # Volumen total producido: 750 remanente + 250 vendido = 1000.0 kg
+        self.assertEqual(com["volumen_total_producido_kg"], 1000.0)
+        # Total ventas concretadas: 1
+        self.assertEqual(com["total_ventas_concretadas"], 1)
+        # Negociaciones: 2 total, 1 aceptada, 1 rechazada
+        self.assertEqual(com["resumen_negociaciones"]["total"], 2)
+        self.assertEqual(com["resumen_negociaciones"]["aceptadas"], 1)
+        self.assertEqual(com["resumen_negociaciones"]["rechazadas"], 1)
+        # Tasa de conversión: 1 venta / 2 negociaciones = 50.0%
+        self.assertEqual(com["tasa_conversion_ventas_pct"], 50.0)
+
+    def test_aislamiento_rbac_productor_vs_asociacion(self):
+        """
+        Verifica que el rol PRODUCTOR solo acceda a las métricas de sus propias fincas,
+        mientras que el rol ASOCIACION / ADMINISTRADOR consolide el panorama regional completo.
+        """
+        # Finca Productor A (Toledo)
+        finca_a = Finca.objects.create(
+            nombre="Finca Productor A",
+            productor_id=self.productor_a_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        cosecha_a = Cosecha.objects.create(
+            finca=finca_a,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 2),
+            cantidad_total=Decimal("400.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=cosecha_a,
+            codigo="LOTE-RBAC-A",
+            cantidad=Decimal("400.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # Finca Productor B (Pamplona)
+        finca_b = Finca.objects.create(
+            nombre="Finca Productor B",
+            productor_id=self.productor_b_id,
+            municipio=self.muni_pamplona,
+            activo=True,
+        )
+        cosecha_b = Cosecha.objects.create(
+            finca=finca_b,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 3),
+            cantidad_total=Decimal("600.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=cosecha_b,
+            codigo="LOTE-RBAC-B",
+            cantidad=Decimal("600.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # 1. Consulta como Productor A -> Solo ve su lote y finca
+        data_a = self.obtener_metricas_dashboard(usuario=self.productor_a_id, rol_override="PRODUCTOR")
+        self.assertEqual(data_a["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(data_a["resumen_general"]["total_fincas"], 1)
+        self.assertEqual(data_a["indicadores_comercializacion"]["volumen_total_producido_kg"], 400.0)
+
+        # 2. Consulta como Productor B -> Solo ve su lote y finca
+        data_b = self.obtener_metricas_dashboard(usuario=self.productor_b_id, rol_override="PRODUCTOR")
+        self.assertEqual(data_b["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(data_b["resumen_general"]["total_fincas"], 1)
+        self.assertEqual(data_b["indicadores_comercializacion"]["volumen_total_producido_kg"], 600.0)
+
+        # 3. Consulta como Asociación / Administrador -> Ve ambos lotes y distribución regional
+        data_asoc = self.obtener_metricas_dashboard(rol_override="ASOCIACION")
+        self.assertEqual(data_asoc["resumen_general"]["total_lotes"], 2)
+        self.assertEqual(data_asoc["resumen_general"]["total_fincas"], 2)
+        self.assertEqual(data_asoc["resumen_general"]["total_municipios"], 2)
+        self.assertEqual(data_asoc["indicadores_comercializacion"]["volumen_total_producido_kg"], 1000.0)
+
+        # Validar distribución regional
+        reg = data_asoc["distribucion_regional"]
+        nombres_mun = [m["municipio"] for m in reg]
+        self.assertIn("Toledo", nombres_mun)
+        self.assertIn("Pamplona", nombres_mun)
+
+    def test_filtros_analiticos_por_municipio_y_fechas(self):
+        """
+        Valida que los filtros opcionales de municipio y rango de fechas acoten
+        correctamente el alcance de los indicadores generados.
+        """
+        finca = Finca.objects.create(
+            nombre="Finca Filtros",
+            productor_id=self.productor_a_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 10),
+            cantidad_total=Decimal("500.00"),
+            cantidad_disponible=Decimal("500.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=cosecha,
+            codigo="LOTE-FILTRO-01",
+            cantidad=Decimal("500.00"),
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # Filtro con municipio donde sí hay datos
+        filtros_ok = {"municipio_id": self.muni_toledo.pk}
+        data_toledo = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_ok)
+        self.assertEqual(data_toledo["resumen_general"]["total_lotes"], 1)
+
+        # Filtro con municipio donde no hay lotes
+        filtros_vacio = {"municipio_id": self.muni_pamplona.pk}
+        data_pamplona = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_vacio)
+        self.assertEqual(data_pamplona["resumen_general"]["total_lotes"], 0)
+
+    def test_alias_canonico_obtener_indicadores_dashboard(self):
+        """
+        Valida que el alias de conveniencia obtener_indicadores_dashboard retorne
+        exactamente el mismo DTO que obtener_metricas_dashboard.
+        """
+        res1 = self.obtener_metricas_dashboard(rol_override="ASOCIACION")
+        res2 = self.obtener_indicadores_dashboard(rol_override="ASOCIACION")
+        self.assertEqual(res1, res2)
+
+
+class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
+    """
+    Suite de Pruebas Automatizadas para HU-26 / SCRUM-288 / HU26-ST3.
+    Certifica las consultas de agregación ORM optimizadas (desglose por variedad,
+    ranking de fincas, filtros multicriterio por asociación/productor/municipio/fechas)
+    y el servicio de opciones de filtro.
+    """
+
+    def setUp(self):
+        from fincas.services import (
+            obtener_metricas_dashboard,
+            obtener_opciones_filtro_dashboard,
+            registrar_venta_lote,
+        )
+        self.obtener_metricas_dashboard = staticmethod(obtener_metricas_dashboard)
+        self.obtener_opciones_filtro_dashboard = staticmethod(obtener_opciones_filtro_dashboard)
+        self.registrar_venta_lote = staticmethod(registrar_venta_lote)
+
+        self.productor_1_id = uuid.uuid4()
+        self.productor_2_id = uuid.uuid4()
+        self.comprador_id = uuid.uuid4()
+
+        self.muni_toledo = Municipio.objects.filter(
+            nombre="Toledo", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-TOL-ST3",
+            nombre="Toledo",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+        self.muni_arboledas = Municipio.objects.filter(
+            nombre="Arboledas", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-ARB-ST3",
+            nombre="Arboledas",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+
+        self.var_castillo = VariedadCafe.objects.create(
+            nombre="Castillo ST3",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+        self.var_caturra = VariedadCafe.objects.create(
+            nombre="Caturra ST3",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+
+    def test_agregacion_volumen_por_variedad_cafe(self):
+        """
+        Valida que el servicio calcule con precisión el volumen producido y vendido
+        desglosado por cada variedad botánica de café.
+        """
+        finca = Finca.objects.create(
+            nombre="Finca Variedades",
+            productor_id=self.productor_1_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        # Cosecha Castillo: 500 kg
+        c_castillo = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.var_castillo,
+            fecha_cosecha=date(2026, 11, 5),
+            cantidad_total=Decimal("500.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        lote_castillo = Lote.objects.create(
+            cosecha=c_castillo,
+            codigo="LOTE-VAR-CASTILLO",
+            cantidad=Decimal("500.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # Cosecha Caturra: 300 kg
+        c_caturra = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.var_caturra,
+            fecha_cosecha=date(2026, 11, 6),
+            cantidad_total=Decimal("300.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=c_caturra,
+            codigo="LOTE-VAR-CATURRA",
+            cantidad=Decimal("300.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # Venta sobre Castillo: 200 kg a $22,000 COP/kg
+        neg = NegociacionLote.objects.create(
+            lote=lote_castillo,
+            comprador_id=self.comprador_id,
+            cantidad_kg=Decimal("200.00"),
+            precio_propuesto_por_kg=Decimal("22000.00"),
+            precio_acordado_por_kg=Decimal("22000.00"),
+            estado=NegociacionLote.EstadoNegociacion.ACEPTADA,
+        )
+        self.registrar_venta_lote(
+            negociacion_id=neg.pk,
+            usuario_actual_id=self.productor_1_id,
+        )
+
+        data = self.obtener_metricas_dashboard(usuario=self.productor_1_id)
+        desglose = data["volumen_por_variedad"]
+
+        self.assertEqual(len(desglose), 2)
+        nombres = {item["variedad"]: item for item in desglose}
+        self.assertIn("Castillo ST3", nombres)
+        self.assertIn("Caturra ST3", nombres)
+
+        castillo_data = nombres["Castillo ST3"]
+        self.assertEqual(castillo_data["total_lotes"], 1)
+        self.assertEqual(castillo_data["volumen_vendido_kg"], 200.0)
+        self.assertEqual(castillo_data["volumen_producido_kg"], 500.0)
+        self.assertEqual(castillo_data["ingresos_totales_cop"], 4400000.0)
+
+        caturra_data = nombres["Caturra ST3"]
+        self.assertEqual(caturra_data["total_lotes"], 1)
+        self.assertEqual(caturra_data["volumen_vendido_kg"], 0.0)
+        self.assertEqual(caturra_data["volumen_producido_kg"], 300.0)
+
+    def test_filtro_por_variedad_en_dashboard(self):
+        """
+        Valida que el filtro `variedad_id` aplique exclusión precisa sobre todas
+        las métricas y agrupaciones del dashboard.
+        """
+        finca = Finca.objects.create(
+            nombre="Finca Filtro Variedad",
+            productor_id=self.productor_1_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        c1 = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.var_castillo,
+            fecha_cosecha=date(2026, 11, 7),
+            cantidad_total=Decimal("400.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=c1,
+            codigo="LOTE-FVAR-1",
+            cantidad=Decimal("400.00"),
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        c2 = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.var_caturra,
+            fecha_cosecha=date(2026, 11, 8),
+            cantidad_total=Decimal("600.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=c2,
+            codigo="LOTE-FVAR-2",
+            cantidad=Decimal("600.00"),
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # Consulta con filtro de variedad Castillo
+        filtros = {"variedad_id": self.var_castillo.pk}
+        data = self.obtener_metricas_dashboard(usuario=self.productor_1_id, filtros=filtros)
+        self.assertEqual(data["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(data["indicadores_comercializacion"]["volumen_total_producido_kg"], 400.0)
+
+    def test_filtro_asociacion_por_productor_especifico(self):
+        """
+        Valida que un rol Asociación/Admin pueda filtrar métricas acotadas
+        a un caficultor específico mediante `productor_id`.
+        """
+        f1 = Finca.objects.create(
+            nombre="Finca Productor 1",
+            productor_id=self.productor_1_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        c1 = Cosecha.objects.create(
+            finca=f1,
+            variedad=self.var_castillo,
+            fecha_cosecha=date(2026, 11, 9),
+            cantidad_total=Decimal("350.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=c1,
+            codigo="LOTE-P1",
+            cantidad=Decimal("350.00"),
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        f2 = Finca.objects.create(
+            nombre="Finca Productor 2",
+            productor_id=self.productor_2_id,
+            municipio=self.muni_arboledas,
+            activo=True,
+        )
+        c2 = Cosecha.objects.create(
+            finca=f2,
+            variedad=self.var_caturra,
+            fecha_cosecha=date(2026, 11, 10),
+            cantidad_total=Decimal("700.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(
+            cosecha=c2,
+            codigo="LOTE-P2",
+            cantidad=Decimal("700.00"),
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        # Consulta como Asociación filtrando solo productor 1
+        filtros_p1 = {"productor_id": self.productor_1_id}
+        data_p1 = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_p1)
+        self.assertEqual(data_p1["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(data_p1["indicadores_comercializacion"]["volumen_total_producido_kg"], 350.0)
+
+    def test_ranking_top_fincas(self):
+        """
+        Valida que el ranking de fincas retorne las fincas más productivas ordenadas por volumen.
+        """
+        finca_pequena = Finca.objects.create(
+            nombre="Finca Pequeña",
+            productor_id=self.productor_1_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        c_peq = Cosecha.objects.create(
+            finca=finca_pequena,
+            variedad=self.var_castillo,
+            fecha_cosecha=date(2026, 11, 11),
+            cantidad_total=Decimal("150.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(cosecha=c_peq, codigo="LOTE-PEQ", cantidad=Decimal("150.00"))
+
+        finca_grande = Finca.objects.create(
+            nombre="Finca Grande",
+            productor_id=self.productor_1_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        c_grd = Cosecha.objects.create(
+            finca=finca_grande,
+            variedad=self.var_castillo,
+            fecha_cosecha=date(2026, 11, 12),
+            cantidad_total=Decimal("950.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(cosecha=c_grd, codigo="LOTE-GRD", cantidad=Decimal("950.00"))
+
+        data = self.obtener_metricas_dashboard(usuario=self.productor_1_id)
+        ranking = data["top_fincas"]
+
+        self.assertGreaterEqual(len(ranking), 2)
+        self.assertEqual(ranking[0]["nombre"], "Finca Grande")
+        self.assertEqual(ranking[0]["volumen_producido_kg"], 950.0)
+        self.assertEqual(ranking[1]["nombre"], "Finca Pequeña")
+        self.assertEqual(ranking[1]["volumen_producido_kg"], 150.0)
+
+    def test_obtener_opciones_filtro_dashboard(self):
+        """
+        Valida que el servicio de opciones de filtro provea los catálogos válidos
+        respetando el aislamiento RBAC del usuario.
+        """
+        finca = Finca.objects.create(
+            nombre="Finca Opciones",
+            productor_id=self.productor_1_id,
+            municipio=self.muni_toledo,
+            activo=True,
+        )
+        c = Cosecha.objects.create(
+            finca=finca,
+            variedad=self.var_castillo,
+            fecha_cosecha=date(2026, 11, 13),
+            cantidad_total=Decimal("300.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+        Lote.objects.create(cosecha=c, codigo="LOTE-OPC", cantidad=Decimal("300.00"))
+
+        opciones = self.obtener_opciones_filtro_dashboard(usuario=self.productor_1_id)
+
+        self.assertIn("municipios", opciones)
+        self.assertIn("fincas", opciones)
+        self.assertIn("variedades", opciones)
+        self.assertIn("estados_comerciales", opciones)
+
+        nombres_mun = [m["nombre"] for m in opciones["municipios"]]
+        self.assertIn("Toledo", nombres_mun)
+
+        nombres_fincas = [f["nombre"] for f in opciones["fincas"]]
+        self.assertIn("Finca Opciones", nombres_fincas)
+
+        nombres_var = [v["nombre"] for v in opciones["variedades"]]
+        self.assertIn("Castillo ST3", nombres_var)
+
+        self.assertTrue(len(opciones["estados_comerciales"]) > 0)
+
+
+class TestScrum287EndpointApiIndicadoresDashboard(TestCase):
+    """
+    Pruebas automatizadas de integración para los endpoints REST del Dashboard
+    de Indicadores (HU-26 / SCRUM-287 / HU26-ST4):
+    - GET /api/v1/indicadores/dashboard/
+    - GET /api/v1/indicadores/opciones-filtro/
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.url_dashboard = reverse("api_v1_dashboard_indicadores")
+        self.url_opciones = reverse("api_v1_opciones_filtro_dashboard")
+
+        self.productor_id = uuid.uuid4()
+        self.otro_productor_id = uuid.uuid4()
+        self.comprador_id = uuid.uuid4()
+
+        self.municipio = Municipio.objects.filter(
+            nombre="Toledo", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-TOL-ST4",
+            nombre="Toledo",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+
+        self.variedad = VariedadCafe.objects.create(
+            nombre="Castillo ST4",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+
+        self.finca = Finca.objects.create(
+            nombre="Finca API Indicadores",
+            productor_id=self.productor_id,
+            municipio=self.municipio,
+            activo=True,
+        )
+
+        self.cosecha = Cosecha.objects.create(
+            finca=self.finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 14),
+            cantidad_total=Decimal("600.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+
+        self.lote = Lote.objects.create(
+            cosecha=self.cosecha,
+            codigo="LOTE-API-IND-01",
+            cantidad=Decimal("600.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+    def _autenticar(self, usuario_id, rol="PRODUCTOR"):
+        session = self.client.session
+        session["usuario_id"] = str(usuario_id)
+        session["rol"] = rol
+        session["correo"] = f"{rol.lower()}@cafepergamo.com"
+        session.save()
+
+    def test_api_dashboard_sin_autenticacion_401_unauthorized(self):
+        """
+        Petición GET anónima a /api/v1/indicadores/dashboard/ responde 401 Unauthorized.
+        """
+        resp = self.client.get(self.url_dashboard)
+        self.assertEqual(resp.status_code, 401)
+        self.assertIn("error", resp.data)
+
+    def test_api_dashboard_rol_sin_permiso_403_forbidden(self):
+        """
+        Petición con rol sin el permiso 'indicadores.ver_dashboard' (ej. COMPRADOR) responde 403.
+        """
+        self._autenticar(self.comprador_id, rol="COMPRADOR")
+        resp = self.client.get(self.url_dashboard)
+        self.assertEqual(resp.status_code, 403)
+        self.assertIn("permisos", resp.data["error"])
+
+    def test_api_dashboard_asociacion_200_ok(self):
+        """
+        Usuario con rol ASOCIACION recibe 200 OK con todas las secciones de analítica macro.
+        """
+        self._autenticar(self.productor_id, rol="ASOCIACION")
+        resp = self.client.get(self.url_dashboard)
+        self.assertEqual(resp.status_code, 200)
+
+        data = resp.data
+        self.assertTrue(data["es_asociacion_o_admin"])
+        self.assertIn("resumen_general", data)
+        self.assertIn("indicadores_trazabilidad", data)
+        self.assertIn("indicadores_comercializacion", data)
+        self.assertIn("volumen_por_variedad", data)
+        self.assertIn("top_fincas", data)
+        self.assertIn("distribucion_regional", data)
+
+    def test_api_dashboard_productor_200_ok_con_aislamiento(self):
+        """
+        Usuario con rol PRODUCTOR recibe 200 OK con sus datos aislados.
+        """
+        self._autenticar(self.productor_id, rol="PRODUCTOR")
+        resp = self.client.get(self.url_dashboard)
+        self.assertEqual(resp.status_code, 200)
+
+        data = resp.data
+        self.assertFalse(data["es_asociacion_o_admin"])
+        self.assertEqual(data["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(data["indicadores_comercializacion"]["volumen_total_producido_kg"], 600.0)
+
+    def test_api_dashboard_filtros_query_params(self):
+        """
+        Valida que los filtros pasados en la query string (?municipio_id=...) se apliquen.
+        """
+        self._autenticar(self.productor_id, rol="ASOCIACION")
+
+        # Filtro con el municipio de la finca
+        resp_ok = self.client.get(f"{self.url_dashboard}?municipio_id={self.municipio.pk}")
+        self.assertEqual(resp_ok.status_code, 200)
+        self.assertEqual(resp_ok.data["resumen_general"]["total_lotes"], 1)
+
+        # Filtro con municipio inexistente o sin fincas
+        resp_vacio = self.client.get(f"{self.url_dashboard}?municipio_id=999999")
+        self.assertEqual(resp_vacio.status_code, 200)
+        self.assertEqual(resp_vacio.data["resumen_general"]["total_lotes"], 0)
+
+    def test_api_opciones_filtro_sin_autenticacion_401(self):
+        """
+        Petición anónima a /api/v1/indicadores/opciones-filtro/ responde 401.
+        """
+        resp = self.client.get(self.url_opciones)
+        self.assertEqual(resp.status_code, 401)
+
+    def test_api_opciones_filtro_exitoso_200_ok(self):
+        """
+        Petición autenticada a /api/v1/indicadores/opciones-filtro/ responde 200 OK con catálogos.
+        """
+        self._autenticar(self.productor_id, rol="PRODUCTOR")
+        resp = self.client.get(self.url_opciones)
+        self.assertEqual(resp.status_code, 200)
+
+        data = resp.data
+        self.assertIn("municipios", data)
+        self.assertIn("fincas", data)
+        self.assertIn("variedades", data)
+        self.assertIn("estados_comerciales", data)
+        self.assertTrue(len(data["fincas"]) > 0)
+
+
+class TestScrum285InterfazDashboardWeb(TestCase):
+    """
+    Pruebas automatizadas para la interfaz web interactiva del Dashboard de Indicadores
+    (HU-26 / SCRUM-285 / HU26-ST1).
+    Valida renderizado del template, tarjetas KPI, gráficos Chart.js, aislamiento RBAC
+    y controles de filtrado analítico.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.url_dashboard_web = reverse("dashboard_indicadores")
+        self.productor_id = uuid.uuid4()
+        self.comprador_id = uuid.uuid4()
+
+        self.municipio = Municipio.objects.filter(
+            nombre="Toledo", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-TOL-ST1",
+            nombre="Toledo",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+
+        self.variedad = VariedadCafe.objects.create(
+            nombre="Caturra ST1",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+
+        self.finca = Finca.objects.create(
+            nombre="Finca La Esperanza ST1",
+            productor_id=self.productor_id,
+            municipio=self.municipio,
+            activo=True,
+        )
+
+        self.cosecha = Cosecha.objects.create(
+            finca=self.finca,
+            variedad=self.variedad,
+            fecha_cosecha=date(2026, 11, 10),
+            cantidad_total=Decimal("850.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+
+        self.lote = Lote.objects.create(
+            cosecha=self.cosecha,
+            codigo="LOT-DASH-ST1-01",
+            cantidad=Decimal("850.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+    def test_acceso_anonimo_redirige_a_login(self):
+        """Petición anónima a /fincas/dashboard/ es redirigida al login institucional."""
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn(reverse("login"), resp.url)
+
+    def test_acceso_comprador_retorna_403_forbidden(self):
+        """Rol sin permiso 'indicadores.ver_dashboard' (COMPRADOR) recibe HTTP 403 Forbidden."""
+        _iniciar_sesion_comprador(self.client, usuario_id=self.comprador_id)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 403)
+
+    def test_acceso_productor_exitoso_renderiza_template_y_kpis(self):
+        """Productor autenticado recibe HTTP 200, plantilla adecuada y tarjetas KPI del contexto."""
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+        self.assertTemplateUsed(resp, "fincas/dashboard_indicadores.html")
+
+        # Verificar objetos en contexto
+        self.assertIn("metricas", resp.context)
+        self.assertIn("opciones_filtro", resp.context)
+        self.assertIn("metricas_json", resp.context)
+
+        # Contenido HTML renderizado
+        content = resp.content.decode("utf-8")
+        self.assertIn("Dashboard de Trazabilidad y Comercialización", content)
+        self.assertIn("Lotes Activos", content)
+        self.assertIn("Volumen Producido", content)
+        self.assertIn("graficoEtapasBeneficio", content)
+        self.assertIn("graficoVariedades", content)
+        self.assertIn("graficoEstadosComerciales", content)
+        self.assertIn("graficoRegional", content)
+        self.assertIn('id="datos-dashboard-inicial"', content)
+
+    def test_acceso_asociacion_renderiza_desglose_regional_y_filtros(self):
+        """Usuario con rol ASOCIACION visualiza la tabla de desglose regional y ranking de fincas."""
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_id)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.context["metricas"]["es_asociacion_o_admin"])
+
+        content = resp.content.decode("utf-8")
+        self.assertIn("Desglose Regional por Municipio", content)
+        self.assertIn("Top Predios", content)
+        self.assertIn("Toledo", content)
+
+    def test_filtro_municipio_en_vista_web(self):
+        """Parámetro GET ?municipio_id= acota las métricas pasadas al contexto del template."""
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_id)
+
+        # Filtro con municipio donde hay finca
+        resp_ok = self.client.get(f"{self.url_dashboard_web}?municipio_id={self.municipio.id}")
+        self.assertEqual(resp_ok.status_code, 200)
+        self.assertEqual(resp_ok.context["metricas"]["resumen_general"]["total_lotes"], 1)
+
+        # Filtro con municipio sin fincas
+        resp_vacio = self.client.get(f"{self.url_dashboard_web}?municipio_id=999999")
+        self.assertEqual(resp_vacio.status_code, 200)
+        self.assertEqual(resp_vacio.context["metricas"]["resumen_general"]["total_lotes"], 0)
+
+    def test_navbar_contiene_enlace_dashboard_para_roles_autorizados(self):
+        """El navbar en base.html incluye el enlace directo al Dashboard para roles autorizados."""
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        resp = self.client.get(reverse("home"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, reverse("dashboard_indicadores"))
+
+
+class TestScrum289SuiteIntegralPruebasQAIndicadores(TestCase):
+    """
+    Subtarea: SCRUM-289 / HU26-ST5: Implementar suite integral de pruebas automatizadas y QA.
+    Certifica la trazabilidad técnica de extremo a extremo, resiliencia ante estados parciales,
+    consistencia cruzada entre API y Web, y aislamiento multi-inquilino.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.url_dashboard_web = reverse("dashboard_indicadores")
+        self.url_dashboard_api = reverse("api_v1_dashboard_indicadores")
+
+        self.productor_a = uuid.uuid4()
+        self.productor_b = uuid.uuid4()
+        self.comprador_id = uuid.uuid4()
+
+        self.mun_toledo = Municipio.objects.filter(
+            nombre="Toledo", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-TOL-QA",
+            nombre="Toledo",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+
+        self.mun_chinacota = Municipio.objects.filter(
+            nombre="Chinácota", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-CHI-QA",
+            nombre="Chinácota",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+
+        self.var_geisha = VariedadCafe.objects.create(
+            nombre="Geisha QA",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+
+        self.var_castillo = VariedadCafe.objects.create(
+            nombre="Castillo QA",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+
+        self.proceso_lavado = ProcesoBeneficio.objects.create(
+            codigo="LAV-QA-01",
+            nombre="Lavado QA",
+            orden=1,
+            activo=True,
+        )
+
+        self.proceso_natural = ProcesoBeneficio.objects.create(
+            codigo="NAT-QA-02",
+            nombre="Natural QA",
+            orden=2,
+            activo=True,
+        )
+
+        # Finca A (Productor A en Toledo)
+        self.finca_a = Finca.objects.create(
+            nombre="Finca El Roble QA",
+            productor_id=self.productor_a,
+            municipio=self.mun_toledo,
+            activo=True,
+        )
+
+        # Finca B (Productor B en Chinácota)
+        self.finca_b = Finca.objects.create(
+            nombre="Finca La Cabaña QA",
+            productor_id=self.productor_b,
+            municipio=self.mun_chinacota,
+            activo=True,
+        )
+
+        # Cosechas
+        self.cosecha_a = Cosecha.objects.create(
+            finca=self.finca_a,
+            variedad=self.var_geisha,
+            fecha_cosecha=date(2026, 11, 1),
+            cantidad_total=Decimal("1000.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+
+        self.cosecha_b = Cosecha.objects.create(
+            finca=self.finca_b,
+            variedad=self.var_castillo,
+            fecha_cosecha=date(2026, 11, 2),
+            cantidad_total=Decimal("500.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+
+        # Lotes
+        self.lote_a = Lote.objects.create(
+            cosecha=self.cosecha_a,
+            codigo="LOT-QA-GEISHA-01",
+            cantidad=Decimal("1000.00"),
+            proceso_beneficio=self.proceso_lavado,
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        self.lote_b = Lote.objects.create(
+            cosecha=self.cosecha_b,
+            codigo="LOT-QA-CASTILLO-02",
+            cantidad=Decimal("500.00"),
+            proceso_beneficio=self.proceso_natural,
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+    def test_qa_flujo_integral_trazabilidad_y_comercializacion(self):
+        """
+        Certifica el ciclo de vida completo: registro de etapas de beneficio, evaluación
+        de calidad SCA, negociación y venta liquidada, verificando su impacto en el Dashboard.
+        """
+        from fincas.services import obtener_metricas_dashboard
+        # 1. Registrar etapa de beneficio
+        EtapaBeneficio.objects.create(
+            lote=self.lote_a,
+            etapa=EtapaBeneficio.TipoEtapa.FERMENTACION,
+            fecha=date(2026, 11, 3),
+        )
+
+        # 2. Registrar evaluación sensorial SCA
+        CaracteristicasCalidad.objects.create(
+            lote=self.lote_a,
+            puntaje_taza=Decimal("87.50"),
+            humedad=Decimal("11.50"),
+            perfil_sensorial="Jazmín, bergamota, miel y acidez brillante",
+        )
+
+        # 3. Negociación y Venta
+        negociacion = NegociacionLote.objects.create(
+            lote=self.lote_a,
+            comprador_id=self.comprador_id,
+            cantidad_kg=Decimal("600.00"),
+            precio_propuesto_por_kg=Decimal("30000.00"),
+            precio_acordado_por_kg=Decimal("30000.00"),
+            estado=NegociacionLote.EstadoNegociacion.ACEPTADA,
+        )
+
+        VentaLote.objects.create(
+            lote=self.lote_a,
+            negociacion=negociacion,
+            comprador_id=self.comprador_id,
+            cantidad_kg=Decimal("600.00"),
+            precio_unitario_kg=Decimal("30000.00"),
+            precio_total=Decimal("18000000.00"),
+            codigo_comprobante="VTA-QA-0001",
+        )
+
+        # Consultar métricas del Productor A
+        metricas_a = obtener_metricas_dashboard(usuario=self.productor_a, rol_override="PRODUCTOR")
+        self.assertEqual(metricas_a["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(metricas_a["indicadores_trazabilidad"]["puntaje_sca_promedio"], 87.5)
+        self.assertEqual(metricas_a["indicadores_trazabilidad"]["lotes_con_evaluacion_calidad"], 1)
+        self.assertEqual(metricas_a["indicadores_trazabilidad"]["etapas_beneficio"]["fermentacion"], 1)
+        self.assertEqual(metricas_a["indicadores_comercializacion"]["volumen_vendido_kg"], 600.0)
+        self.assertEqual(metricas_a["indicadores_comercializacion"]["ingresos_totales_cop"], 18000000.0)
+        self.assertEqual(metricas_a["indicadores_comercializacion"]["precio_promedio_kg_cop"], 30000.0)
+        self.assertEqual(metricas_a["indicadores_comercializacion"]["tasa_conversion_porcentaje"], 100.0)
+
+    def test_qa_aislamiento_estricto_entre_productores_y_consolidacion_asociacion(self):
+        """
+        Certifica que el Productor A no acceda a información del Productor B,
+        y que la Asociación obtenga el consolidado macro de ambos municipios.
+        """
+        # Productor A consulta
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_a)
+        resp_a = self.client.get(self.url_dashboard_api)
+        self.assertEqual(resp_a.status_code, 200)
+        self.assertEqual(resp_a.data["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(resp_a.data["indicadores_comercializacion"]["volumen_total_producido_kg"], 1000.0)
+
+        # Productor B consulta
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_b)
+        resp_b = self.client.get(self.url_dashboard_api)
+        self.assertEqual(resp_b.status_code, 200)
+        self.assertEqual(resp_b.data["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(resp_b.data["indicadores_comercializacion"]["volumen_total_producido_kg"], 500.0)
+
+        # Asociación consulta
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_a)
+        resp_asoc = self.client.get(self.url_dashboard_api)
+        self.assertEqual(resp_asoc.status_code, 200)
+        self.assertTrue(resp_asoc.data["es_asociacion_o_admin"])
+        # Debe sumar ambos lotes (1000 + 500 = 1500)
+        self.assertEqual(resp_asoc.data["resumen_general"]["total_lotes"], 2)
+        self.assertEqual(resp_asoc.data["indicadores_comercializacion"]["volumen_total_producido_kg"], 1500.0)
+        self.assertEqual(len(resp_asoc.data["distribucion_regional"]), 2)
+
+    def test_qa_consistencia_filtros_entre_api_y_vista_web(self):
+        """
+        Certifica que la vista web y el endpoint REST devuelvan exactamente las mismas
+        métricas ante idénticos parámetros de filtro.
+        """
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_a)
+
+        params = f"?municipio_id={self.mun_toledo.id}&variedad_id={self.var_geisha.id}"
+        resp_api = self.client.get(f"{self.url_dashboard_api}{params}")
+        resp_web = self.client.get(f"{self.url_dashboard_web}{params}")
+
+        self.assertEqual(resp_api.status_code, 200)
+        self.assertEqual(resp_web.status_code, 200)
+
+        metricas_api = resp_api.data
+        metricas_web = resp_web.context["metricas"]
+
+        self.assertEqual(
+            metricas_api["resumen_general"]["total_lotes"],
+            metricas_web["resumen_general"]["total_lotes"],
+        )
+        self.assertEqual(
+            metricas_api["indicadores_comercializacion"]["volumen_total_producido_kg"],
+            metricas_web["indicadores_comercializacion"]["volumen_total_producido_kg"],
+        )
+        self.assertEqual(
+            metricas_api["indicadores_trazabilidad"]["completitud_promedio_porcentaje"],
+            metricas_web["indicadores_trazabilidad"]["completitud_promedio_porcentaje"],
+        )
+
+
+class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
+    """
+    Subtarea: SCRUM-290 / HU26-ST6: Validar el dashboard con casos de prueba funcionales.
+    Ejecuta y certifica programáticamente la matriz formal de casos de prueba funcionales (CP):
+    - CP-HU26-01: Visualización macro para Asociación / Administrador
+    - CP-HU26-02: Aislamiento multi-inquilino para Productor Cafetero
+    - CP-HU26-03: Filtrado dinámico multicriterio
+    - CP-HU26-04: Cálculo exacto de completitud técnica (100%) y puntaje SCA
+    - CP-HU26-05: Renderizado y consistencia de gráficos interactivos Chart.js
+    - CP-HU26-06: Control de acceso RBAC y denegación de perfiles no autorizados
+    - CP-HU26-07: Resiliencia ante estados vacíos (evita ZeroDivisionError)
+    - CP-HU26-08: Soporte para exportación e impresión de informe analítico
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.url_dashboard_web = reverse("dashboard_indicadores")
+        self.url_dashboard_api = reverse("api_v1_dashboard_indicadores")
+
+        self.productor_1 = uuid.uuid4()
+        self.productor_2 = uuid.uuid4()
+        self.comprador = uuid.uuid4()
+
+        self.mun_toledo = Municipio.objects.filter(
+            nombre="Toledo", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-TOL-ST6",
+            nombre="Toledo",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+
+        self.mun_labateca = Municipio.objects.filter(
+            nombre="Labateca", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-LAB-ST6",
+            nombre="Labateca",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+
+        self.var_caturra = VariedadCafe.objects.create(
+            nombre="Caturra ST6",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+
+        self.proceso_lavado = ProcesoBeneficio.objects.create(
+            codigo="LAV-ST6",
+            nombre="Lavado ST6",
+            orden=1,
+            activo=True,
+        )
+
+        # Finca 1: Georreferenciada (Toledo)
+        self.finca_1 = Finca.objects.create(
+            nombre="Finca La Alborada ST6",
+            productor_id=self.productor_1,
+            municipio=self.mun_toledo,
+            latitud=Decimal("7.311234"),
+            longitud=Decimal("-72.481234"),
+            activo=True,
+        )
+
+        # Finca 2: Sin georreferenciación (Labateca)
+        self.finca_2 = Finca.objects.create(
+            nombre="Finca Los Pinos ST6",
+            productor_id=self.productor_2,
+            municipio=self.mun_labateca,
+            activo=True,
+        )
+
+        # Cosechas
+        self.cosecha_1 = Cosecha.objects.create(
+            finca=self.finca_1,
+            variedad=self.var_caturra,
+            fecha_cosecha=date(2026, 11, 5),
+            cantidad_total=Decimal("1200.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+
+        self.cosecha_2 = Cosecha.objects.create(
+            finca=self.finca_2,
+            variedad=self.var_caturra,
+            fecha_cosecha=date(2026, 11, 6),
+            cantidad_total=Decimal("800.00"),
+            cantidad_disponible=Decimal("0.00"),
+            activo=True,
+        )
+
+        # Lote 1: Con ficha técnica completa (100% de completitud)
+        self.lote_1 = Lote.objects.create(
+            cosecha=self.cosecha_1,
+            codigo="LOT-ST6-COMPLETO",
+            cantidad=Decimal("1200.00"),
+            proceso_beneficio=self.proceso_lavado,
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+        EtapaBeneficio.objects.create(
+            lote=self.lote_1,
+            etapa=EtapaBeneficio.TipoEtapa.SECADO,
+            fecha=date(2026, 11, 7),
+        )
+
+        CaracteristicasCalidad.objects.create(
+            lote=self.lote_1,
+            puntaje_taza=Decimal("89.00"),
+            humedad=Decimal("11.00"),
+            perfil_sensorial="Chocolate, frutos rojos, panela",
+        )
+
+        # Lote 2: Parcial (sin calidad ni etapas)
+        self.lote_2 = Lote.objects.create(
+            cosecha=self.cosecha_2,
+            codigo="LOT-ST6-PARCIAL",
+            cantidad=Decimal("800.00"),
+            publicado_en_catalogo=True,
+            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+        )
+
+    def test_cp_hu26_01_visualizacion_macro_asociacion_administrador(self):
+        """CP-HU26-01: Visualización consolidada de todos los municipios para Asociación/Admin."""
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+
+        metricas = resp.context["metricas"]
+        self.assertTrue(metricas["es_asociacion_o_admin"])
+        self.assertEqual(metricas["resumen_general"]["total_lotes"], 2)
+        self.assertEqual(metricas["indicadores_comercializacion"]["volumen_total_producido_kg"], 2000.0)
+
+        content = resp.content.decode("utf-8")
+        self.assertIn("Desglose Regional por Municipio", content)
+        self.assertIn("Toledo", content)
+        self.assertIn("Labateca", content)
+
+    def test_cp_hu26_02_aislamiento_multi_inquilino_productor(self):
+        """CP-HU26-02: Productor solo ve sus lotes propios y no la producción ajena."""
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+
+        metricas = resp.context["metricas"]
+        self.assertFalse(metricas["es_asociacion_o_admin"])
+        # Productor 1 solo tiene el Lote 1 (1200 kg), no debe sumar los 800 kg de Productor 2
+        self.assertEqual(metricas["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(metricas["indicadores_comercializacion"]["volumen_total_producido_kg"], 1200.0)
+
+    def test_cp_hu26_03_filtrado_dinamico_por_municipio_y_variedad(self):
+        """CP-HU26-03: Filtrado multicriterio acota correctamente las agregaciones."""
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+
+        # Filtrar solo por Toledo
+        resp = self.client.get(f"{self.url_dashboard_web}?municipio_id={self.mun_toledo.id}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["metricas"]["resumen_general"]["total_lotes"], 1)
+        self.assertEqual(resp.context["metricas"]["indicadores_comercializacion"]["volumen_total_producido_kg"], 1200.0)
+
+    def test_cp_hu26_04_calculo_exacto_completitud_tecnica_y_calidad_sca(self):
+        """CP-HU26-04: Validación matemática de completitud 100% y puntaje de catación SCA."""
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+
+        trazabilidad = resp.context["metricas"]["indicadores_trazabilidad"]
+        # Lote 1 tiene base(40) + georref(10) + proceso(15) + etapa(15) + calidad(20) = 100%
+        self.assertEqual(trazabilidad["completitud_promedio_porcentaje"], 100.0)
+        self.assertEqual(trazabilidad["puntaje_sca_promedio"], 89.0)
+        self.assertEqual(trazabilidad["lotes_con_evaluacion_calidad"], 1)
+
+    def test_cp_hu26_05_renderizado_graficos_chartjs_y_datos_script(self):
+        """CP-HU26-05: El DOM contiene los lienzos Chart.js y el tag json_script con el DTO."""
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+
+        content = resp.content.decode("utf-8")
+        self.assertIn('id="graficoEtapasBeneficio"', content)
+        self.assertIn('id="graficoVariedades"', content)
+        self.assertIn('id="graficoEstadosComerciales"', content)
+        self.assertIn('id="graficoRegional"', content)
+        self.assertIn('id="datos-dashboard-inicial"', content)
+        self.assertIn("chart.umd.min.js", content)
+        self.assertIn("dashboard_indicadores.js", content)
+
+    def test_cp_hu26_06_control_acceso_rbac_rechazo_comprador_y_anonimo(self):
+        """CP-HU26-06: Bloqueo de perfiles no autorizados (302 login para anónimo y 403 comprador)."""
+        # 1. Petición anónima
+        resp_anon = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp_anon.status_code, 302)
+        self.assertIn(reverse("login"), resp_anon.url)
+
+        # 2. Petición con rol COMPRADOR
+        _iniciar_sesion_comprador(self.client, usuario_id=self.comprador)
+        resp_comp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp_comp.status_code, 403)
+
+    def test_cp_hu26_07_resiliencia_estado_vacio_sin_errores(self):
+        """CP-HU26-07: Comprobación de que no ocurre ZeroDivisionError ante filtros sin resultados."""
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        resp = self.client.get(f"{self.url_dashboard_web}?municipio_id=999999")
+        self.assertEqual(resp.status_code, 200)
+
+        metricas = resp.context["metricas"]
+        self.assertEqual(metricas["resumen_general"]["total_lotes"], 0)
+        self.assertEqual(metricas["indicadores_comercializacion"]["volumen_total_producido_kg"], 0.0)
+        self.assertEqual(metricas["indicadores_comercializacion"]["precio_promedio_kg_cop"], 0.0)
+        self.assertEqual(metricas["indicadores_trazabilidad"]["completitud_promedio_porcentaje"], 0.0)
+
+    def test_cp_hu26_08_soporte_impresion_y_exportacion_reporte(self):
+        """CP-HU26-08: Verificación de presencia del botón y estilos de exportación/impresión."""
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+
+        content = resp.content.decode("utf-8")
+        self.assertIn("window.print()", content)
+        self.assertIn("@media print", content)
+        self.assertIn("Exportar / Imprimir", content)
+
+    def test_cp_hu26_09_alineacion_metricas_y_ranking_mas_de_15_fincas(self):
+        """Verifica total_cosechas, volumen_disponible_kg, SCA regional, embudo/select en HTML y top_fincas > 15."""
+        from fincas.services import obtener_metricas_dashboard
+
+        # Negociación aceptada para verificar embudo en vista productor
+        NegociacionLote.objects.create(
+            lote=self.lote_1,
+            comprador_id=self.comprador,
+            cantidad_kg=Decimal("100.00"),
+            precio_propuesto_por_kg=Decimal("20000.00"),
+            estado=NegociacionLote.EstadoNegociacion.SOLICITADA,
+        )
+
+        # Crear 16 fincas adicionales más recientes con menor volumen (50 kg c/u);
+        # Finca La Alborada (1200 kg) es la más antigua y debe seguir primera en top_fincas.
+        for idx in range(16):
+            f_extra = Finca.objects.create(
+                nombre=f"Finca Reciente {idx}",
+                productor_id=self.productor_1,
+                municipio=self.mun_toledo,
+                activo=True,
+            )
+            c_extra = Cosecha.objects.create(
+                finca=f_extra,
+                variedad=self.var_caturra,
+                fecha_cosecha=date(2026, 11, 20),
+                cantidad_total=Decimal("50.00"),
+                cantidad_disponible=Decimal("0.00"),
+                activo=True,
+            )
+            Lote.objects.create(
+                cosecha=c_extra,
+                codigo=f"LOT-EXTRA-{idx:02d}",
+                cantidad=Decimal("50.00"),
+                publicado_en_catalogo=True,
+                estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+            )
+
+        metricas = obtener_metricas_dashboard(rol_override="ASOCIACION")
+        self.assertEqual(metricas["resumen_general"]["total_cosechas"], 18)
+        self.assertEqual(metricas["top_fincas"][0]["nombre"], "Finca La Alborada ST6")
+        self.assertEqual(metricas["top_fincas"][0]["volumen_producido_kg"], 1200.0)
+
+        var_caturra = metricas["volumen_por_variedad"][0]
+        self.assertEqual(var_caturra["volumen_disponible_kg"], 2800.0)
+
+        regional_por_mun = {r["municipio"]: r for r in metricas["distribucion_regional"]}
+        self.assertEqual(regional_por_mun["Toledo"]["puntaje_sca_promedio"], 89.0)
+        self.assertEqual(regional_por_mun["Labateca"]["puntaje_sca_promedio"], 0.0)
+
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn('<option value="DISPONIBLE"', html)
+        self.assertIn('<span class="h4 fw-bold pg-texto-marca" id="embudoSolicitadas">1</span>', html)
+        self.assertIn('<span id="kpiTotalCosechas">17</span>', html)

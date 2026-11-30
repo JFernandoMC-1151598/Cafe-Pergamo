@@ -26,6 +26,7 @@ poder consultarse ahora, no solo en el siguiente sprint.
 """
 
 from decimal import Decimal
+import json
 import logging
 from typing import Optional
 
@@ -116,7 +117,11 @@ from .services import (
     registrar_etapa_beneficio,
     registrar_venta_lote,
     obtener_venta_lote,
+    resumen_panel_productor,
+    resumen_flujo_produccion,
     obtener_historial_comercial_lote,
+    obtener_metricas_dashboard,
+    obtener_opciones_filtro_dashboard,
     resumen_trazabilidad_productor,
     cambiar_estado_lote,
     lote_esta_en_beneficio,
@@ -128,6 +133,7 @@ from .services import (
     sincronizar_o_generar_qr_lote,
     toggle_estado_municipio,
     validar_lote_para_publicacion,
+    construir_alerta_trazabilidad_lote,
     verificar_permiso_visibilidad_qr,
 )
 from usuarios.models import Usuario
@@ -571,7 +577,28 @@ def admin_municipios_view(request):
     - Presenta métricas clave del catálogo y fincas vinculadas.
     - Ofrece acciones para crear, editar e inactivar/activar territorios según permisos RBAC.
     """
-    queryset = Municipio.objects.annotate(total_fincas=Count("fincas")).order_by("departamento", "nombre")
+    # El productor solo ve los municipios donde tiene fincas activas y cuenta solo las
+    # suyas; los demás roles (p. ej. administrador) ven y cuentan todo el catálogo.
+    es_productor = getattr(request, "session", {}).get("rol") == "PRODUCTOR"
+    if es_productor:
+        productor_id = _resolver_productor_id(request)
+        fincas_propias = Finca.objects.filter(
+            productor_id=productor_id, activo=True, municipio__isnull=False
+        ) if productor_id else Finca.objects.none()
+        catalogo = Municipio.objects.filter(
+            pk__in=fincas_propias.values_list("municipio_id", flat=True)
+        )
+        queryset = catalogo.annotate(
+            total_fincas=Count(
+                "fincas",
+                filter=Q(fincas__productor_id=productor_id, fincas__activo=True),
+            )
+        )
+    else:
+        fincas_propias = Finca.objects.filter(municipio__isnull=False)
+        catalogo = Municipio.objects.all()
+        queryset = catalogo.annotate(total_fincas=Count("fincas"))
+    queryset = queryset.order_by("departamento", "nombre")
 
     q = request.GET.get("q", "").strip()
     if q:
@@ -589,13 +616,13 @@ def admin_municipios_view(request):
     else:
         filtro_estado = ""
 
-    total_municipios = Municipio.objects.count()
-    activos = Municipio.objects.filter(activo=True).count()
-    inactivos = Municipio.objects.filter(activo=False).count()
-    total_fincas = Finca.objects.filter(municipio__isnull=False).count()
+    total_municipios = catalogo.count()
+    activos = catalogo.filter(activo=True).count()
+    inactivos = catalogo.filter(activo=False).count()
+    total_fincas = fincas_propias.count()
 
     departamentos = (
-        Municipio.objects.values_list("departamento", flat=True)
+        catalogo.values_list("departamento", flat=True)
         .distinct()
         .order_by("departamento")
     )
@@ -619,6 +646,7 @@ def admin_municipios_view(request):
             "filtro_dep": filtro_dep,
             "filtro_estado": filtro_estado,
             "form_crear": form_crear,
+            "es_vista_productor": es_productor,
         },
     )
 
@@ -753,6 +781,7 @@ def mis_fincas_view(request):
     fincas = (
         Finca.objects.filter(productor_id=productor_id, activo=True)
         .select_related("municipio")
+        .annotate(num_cosechas=Count("cosechas", filter=Q(cosechas__activo=True)))
         .order_by("-creado_en")
     )
 
@@ -771,13 +800,17 @@ def mis_fincas_view(request):
         if finca.tiene_georreferenciacion
     ]
 
+    trazabilidad = resumen_trazabilidad_productor(productor_id)
+
     return render(
         request,
         "fincas/mis_fincas.html",
         {
             "fincas": fincas,
             "fincas_geo": fincas_geo,
-            "trazabilidad": resumen_trazabilidad_productor(productor_id),
+            "trazabilidad": trazabilidad,
+            "produccion": resumen_flujo_produccion(productor_id),
+            "panel": resumen_panel_productor(productor_id, trazabilidad),
         },
     )
 
@@ -1304,6 +1337,7 @@ def mis_lotes_view(request):
     lotes_info = []
     for lote in lotes:
         es_valido, errores_val = validar_lote_para_publicacion(lote)
+        alerta_trazabilidad = construir_alerta_trazabilidad_lote(lote)
         qr_obj = getattr(lote, "codigo_qr", None)
         if not qr_obj:
             try:
@@ -1315,6 +1349,7 @@ def mis_lotes_view(request):
             "codigo_qr": qr_obj,
             "puede_publicar": es_valido,
             "errores_publicacion": errores_val,
+            "alerta_trazabilidad": alerta_trazabilidad,
         })
 
     return render(
@@ -1996,10 +2031,22 @@ def api_publicar_lote_view(request, pk):
         if "lote" in msg_dict:
             return Response({"error": msg_dict["lote"][0]}, status=status.HTTP_404_NOT_FOUND)
         if "publicacion" in msg_dict:
+            lote = Lote.objects.select_related(
+                "cosecha",
+                "cosecha__finca",
+                "cosecha__finca__municipio",
+                "cosecha__variedad",
+                "proceso_beneficio",
+            ).get(pk=pk)
+            alerta = construir_alerta_trazabilidad_lote(lote)
             return Response(
                 {
                     "error": "El lote no cumple con la información mínima requerida para publicarse.",
                     "detalles": msg_dict["publicacion"],
+                    "tipo": "TRAZABILIDAD_INCOMPLETA",
+                    "porcentaje": alerta["porcentaje"],
+                    "alertas": alerta["alertas"],
+                    "puede_publicar": False,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -2097,14 +2144,17 @@ def api_validar_publicacion_lote_view(request, pk):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    puede_publicar, errores = validar_lote_para_publicacion(lote)
+    alerta = construir_alerta_trazabilidad_lote(lote)
     return Response(
         {
             "lote_id": lote.id,
             "codigo": lote.codigo,
             "publicado_en_catalogo": lote.publicado_en_catalogo,
-            "puede_publicar": puede_publicar,
-            "errores": errores,
+            "puede_publicar": alerta["puede_publicar"],
+            "porcentaje": alerta["porcentaje"],
+            "tipo": alerta["tipo"],
+            "errores": alerta["campos_faltantes"],
+            "alertas": alerta["alertas"],
         },
         status=status.HTTP_200_OK,
     )
@@ -2165,6 +2215,7 @@ def detalle_lote_view(request, pk):
         lote=lote,
         productor_id=productor_id,
     )
+    alerta_trazabilidad = construir_alerta_trazabilidad_lote(lote)
 
     return render(
         request,
@@ -2174,6 +2225,7 @@ def detalle_lote_view(request, pk):
             "codigo_qr": qr_obj,
             "etapas": etapas,
             "historial_comercial": historial_comercial["eventos"],
+            "alerta_trazabilidad": alerta_trazabilidad,
         },
     )
 
@@ -2834,14 +2886,225 @@ def api_detalle_venta_view(request, codigo_comprobante):
     Endpoint REST para consultar el detalle de una venta formal por su código de comprobante.
     GET /api/v1/ventas/<codigo_comprobante>/ o /fincas/api/v1/ventas/<codigo_comprobante>/
     """
+    usuario_id = _resolver_productor_id(request)
+    user_autenticado = bool(usuario_id or (request.user and request.user.is_authenticated))
+    if not user_autenticado:
+        return Response(
+            {"error": "Debe autenticarse para consultar el comprobante de venta."},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
     try:
         venta = obtener_venta_lote(codigo_comprobante=codigo_comprobante)
-        return Response(VentaLoteSerializer(venta).data, status=status.HTTP_200_OK)
     except ValidationError:
         return Response(
             {"error": "Comprobante de venta no encontrado."},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+    rol_actual = _resolver_rol_usuario_request(request)
+    es_gestor = rol_actual in ("ADMINISTRADOR", "ASOCIACION")
+    es_productor_dueno = usuario_id is not None and str(venta.lote.cosecha.finca.productor_id) == str(usuario_id)
+    es_comprador = usuario_id is not None and str(venta.comprador_id) == str(usuario_id)
+    if not (es_gestor or es_productor_dueno or es_comprador):
+        return Response(
+            {"error": "No tiene autorización para consultar este comprobante de venta."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    return Response(VentaLoteSerializer(venta).data, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# ENDPOINTS REST: DASHBOARD Y ANALÍTICA DE INDICADORES (HU-26 / SCRUM-287)
+# ==============================================================================
+
+def _resolver_rol_usuario_request(request) -> str:
+    """
+    Resuelve el código de rol del usuario autenticado a partir de sesión web,
+    claims del token JWT o perfil de usuario Django.
+    """
+    rol = request.session.get("rol", "")
+    if rol:
+        return str(rol).upper()
+
+    token = getattr(request, "auth", None)
+    if token is not None:
+        try:
+            rol = token.get("rol") or token.get("role") or ""
+            if rol:
+                return str(rol).upper()
+        except AttributeError:
+            pass
+
+    user = getattr(request, "user", None)
+    if user and getattr(user, "is_authenticated", False):
+        if getattr(user, "is_superuser", False) or getattr(user, "is_staff", False):
+            return "ADMINISTRADOR"
+        rol_obj = getattr(user, "rol", None)
+        if rol_obj:
+            if hasattr(rol_obj, "codigo"):
+                return str(rol_obj.codigo).upper()
+            return str(rol_obj).upper()
+
+    return ""
+
+
+def _verificar_permiso_dashboard(rol_actual: str) -> bool:
+    """
+    Verifica si el rol cuenta con el permiso 'indicadores.ver_dashboard'.
+    Maneja excepciones de base de datos en entornos de prueba con fallback
+    a los roles autorizados canónicos: ADMINISTRADOR, ASOCIACION y PRODUCTOR.
+    """
+    if not rol_actual:
+        return False
+    if rol_actual in ("ADMINISTRADOR", "SUPERADMIN"):
+        return True
+    try:
+        return bool(usuarios_permissions.usuario_tiene_permiso(rol_actual, "indicadores.ver_dashboard"))
+    except Exception:
+        # Fallback para SQLite / entornos donde la tabla Supabase rol_permisos no esté migrada
+        return rol_actual in ("ADMINISTRADOR", "ASOCIACION", "PRODUCTOR")
+
+
+@api_view(["GET"])
+@authentication_classes([JWTAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
+def api_dashboard_indicadores_view(request):
+    """
+    Endpoint REST para consultar los indicadores analíticos consolidados de trazabilidad
+    y comercialización del Dashboard de Café Pérgamo (HU-26 / SCRUM-287 / SCRUM-235).
+    GET /api/v1/indicadores/dashboard/
+    Parámetros de consulta (Query Params opcionales):
+      - municipio_id: ID de municipio
+      - variedad_id: ID de variedad de café
+      - productor_id: ID del productor (solo para Asociación/Admin)
+      - finca_id: ID de finca
+      - estado_comercial: Estado comercial del lote
+      - fecha_inicio: Fecha ISO (YYYY-MM-DD)
+      - fecha_fin: Fecha ISO (YYYY-MM-DD)
+    """
+    productor_id = _resolver_productor_id(request)
+    user_autenticado = bool(productor_id or (request.user and request.user.is_authenticated))
+    if not user_autenticado:
+        return Response(
+            {"error": "Debe autenticarse con una cuenta autorizada para consultar los indicadores."},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    rol_actual = _resolver_rol_usuario_request(request)
+    if request.user and (getattr(request.user, "is_superuser", False) or getattr(request.user, "is_staff", False)):
+        rol_actual = "ADMINISTRADOR"
+
+    if not _verificar_permiso_dashboard(rol_actual):
+        return Response(
+            {"error": "Su cuenta no cuenta con permisos suficientes (indicadores.ver_dashboard) para visualizar el dashboard."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    filtros = {
+        "municipio_id": request.query_params.get("municipio_id"),
+        "variedad_id": request.query_params.get("variedad_id"),
+        "productor_id": request.query_params.get("productor_id"),
+        "finca_id": request.query_params.get("finca_id"),
+        "estado_comercial": request.query_params.get("estado_comercial"),
+        "fecha_inicio": request.query_params.get("fecha_inicio"),
+        "fecha_fin": request.query_params.get("fecha_fin"),
+    }
+    filtros = {k: v for k, v in filtros.items() if v not in (None, "", "null", "undefined")}
+
+    data = obtener_metricas_dashboard(
+        usuario=productor_id or request.user,
+        rol_override=rol_actual,
+        filtros=filtros,
+    )
+    return Response(data, status=status.HTTP_200_OK)
+
+
+@api_view(["GET"])
+@authentication_classes([JWTAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
+def api_opciones_filtro_dashboard_view(request):
+    """
+    Endpoint REST para obtener los conjuntos de opciones válidos para los filtros del dashboard.
+    GET /api/v1/indicadores/opciones-filtro/
+    """
+    productor_id = _resolver_productor_id(request)
+    user_autenticado = bool(productor_id or (request.user and request.user.is_authenticated))
+    if not user_autenticado:
+        return Response(
+            {"error": "Debe autenticarse para consultar las opciones de filtro del dashboard."},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    rol_actual = _resolver_rol_usuario_request(request)
+    if request.user and (getattr(request.user, "is_superuser", False) or getattr(request.user, "is_staff", False)):
+        rol_actual = "ADMINISTRADOR"
+
+    if not _verificar_permiso_dashboard(rol_actual):
+        return Response(
+            {"error": "Su cuenta no cuenta con permisos suficientes para consultar opciones de filtro."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    opciones = obtener_opciones_filtro_dashboard(
+        usuario=productor_id or request.user,
+        rol_override=rol_actual,
+    )
+    return Response(opciones, status=status.HTTP_200_OK)
+
+
+def dashboard_indicadores_web_view(request):
+    """
+    Vista web interactiva del Dashboard de Indicadores de Trazabilidad y Comercialización
+    (HU-26 / SCRUM-285 / SCRUM-235).
+    Renderiza la interfaz con tarjetas KPI, gráficos dinámicos (Chart.js), tablas de desglose
+    y controles de filtrado interactivo multicriterio.
+    """
+    if not request.user.is_authenticated:
+        messages.error(request, "Debe iniciar sesión para acceder al dashboard de indicadores.")
+        return redirect(f"{reverse('login')}?next={request.path}")
+
+    rol_actual = _resolver_rol_usuario_request(request)
+    if request.user.is_superuser or getattr(request.user, "is_staff", False):
+        rol_actual = "ADMINISTRADOR"
+
+    if not _verificar_permiso_dashboard(rol_actual):
+        messages.error(request, "No tiene permisos para acceder al dashboard de indicadores.")
+        return HttpResponseForbidden("No tiene permisos para acceder al dashboard de indicadores.")
+
+    productor_id = _resolver_productor_id(request)
+    usuario_analitico = productor_id or request.user
+
+    filtros = {
+        "municipio_id": request.GET.get("municipio_id"),
+        "variedad_id": request.GET.get("variedad_id"),
+        "productor_id": request.GET.get("productor_id"),
+        "finca_id": request.GET.get("finca_id"),
+        "estado_comercial": request.GET.get("estado_comercial"),
+        "fecha_inicio": request.GET.get("fecha_inicio"),
+        "fecha_fin": request.GET.get("fecha_fin"),
+    }
+    filtros = {k: v for k, v in filtros.items() if v not in (None, "", "null", "undefined")}
+
+    metricas = obtener_metricas_dashboard(
+        usuario=usuario_analitico,
+        rol_override=rol_actual,
+        filtros=filtros,
+    )
+    opciones_filtro = obtener_opciones_filtro_dashboard(
+        usuario=usuario_analitico,
+        rol_override=rol_actual,
+    )
+
+    context = {
+        "metricas": metricas,
+        "opciones_filtro": opciones_filtro,
+        "rol_actual": rol_actual,
+        "filtros_actuales": filtros,
+        "metricas_json": json.dumps(metricas, default=str),
+    }
+    return render(request, "fincas/dashboard_indicadores.html", context)
 
 
 def _resolver_rol_codigo(request) -> str:

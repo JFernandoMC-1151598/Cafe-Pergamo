@@ -32,13 +32,19 @@
     <!-- ==========================================================================
          Sección A: Encabezado Adaptativo (Navbar Global)
          ========================================================================== -->
-    <nav class="navbar navbar-expand-lg navbar-pergamo sticky-top">
+    <nav class="navbar {% if rol_actual|tiene_permiso:"usuarios.administrar" %}navbar-expand-xxl navbar-denso{% else %}navbar-expand-xl{% endif %} navbar-pergamo sticky-top">
         <div class="container">
             <!-- Marca e Identidad Institucional -->
             <a class="navbar-brand" href="{% url 'home' %}">
                 <i class="bi bi-cup-hot-fill"></i>
                 <span>Café Pérgamo</span>
             </a>
+
+            <!-- Logo institucional de la Universidad Francisco de Paula Santander -->
+            <span class="navbar-ufps" title="Universidad Francisco de Paula Santander">
+                <img src="{% static 'img/logo-ufps.png' %}" alt="Universidad Francisco de Paula Santander (UFPS)"
+                    height="40">
+            </span>
 
             <!-- Botón Hamburguesa para Dispositivos Móviles -->
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarContent"
@@ -55,6 +61,13 @@
                     <li class="nav-item">
                         <a class="nav-link" href="{% url 'catalogo' %}">{% if rol_actual == "PRODUCTOR" %}Mi Catálogo{% else %}Catálogo Comercial{% endif %}</a>
                     </li>
+                    {% if rol_actual|tiene_permiso:"indicadores.ver_dashboard" or rol_actual == "ADMINISTRADOR" or rol_actual == "ASOCIACION" or rol_actual == "PRODUCTOR" %}
+                    <li class="nav-item">
+                        <a class="nav-link" href="{% url 'dashboard_indicadores' %}">
+                            <i class="bi bi-graph-up-arrow me-1"></i> Dashboard
+                        </a>
+                    </li>
+                    {% endif %}
                     {% if rol_actual|tiene_permiso:"usuarios.administrar" %}
                     <li class="nav-item">
                         <a class="nav-link" href="{% url 'admin_usuarios' %}">Administrar Usuarios</a>
@@ -183,6 +196,11 @@
                     </div>
                     <p class="text-footer-muted mb-2">Café Pérgamo — Proyecto de Análisis y Diseño de Sistemas.</p>
                     <p class="text-footer-muted mb-0">Universidad Francisco de Paula Santander (UFPS) - Cúcuta.</p>
+                    <!-- El logo oficial lleva texto negro: se muestra sobre una pastilla blanca para leerse sobre el fondo café -->
+                    <span class="footer-ufps mt-3">
+                        <img src="{% static 'img/logo-ufps.png' %}" alt="Logo de la Universidad Francisco de Paula Santander"
+                            height="64" loading="lazy">
+                    </span>
                 </div>
 
                 <!-- Columna 2: Accesos Rápidos -->

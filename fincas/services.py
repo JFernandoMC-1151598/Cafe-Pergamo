@@ -14,7 +14,7 @@ Subtarea: SCRUM-175 / HU18-ST2: Definir la estructura y generación del identifi
 """
 
 import base64
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import io
 import os
@@ -24,7 +24,20 @@ import uuid
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import (
+    Avg,
+    Case,
+    Count,
+    DecimalField,
+    F,
+    FloatField,
+    Prefetch,
+    Q,
+    Sum,
+    Value,
+    When,
+)
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 import qrcode
@@ -1009,6 +1022,272 @@ def registrar_auditoria_ficha_digital(
     )
 
 
+REQUISITOS_MINIMOS_TRAZABILIDAD_LOTE = (
+    {
+        "codigo": "lote_activo",
+        "seccion": "Datos del lote",
+        "campo": "activo",
+        "mensaje": "El lote debe estar activo.",
+        "ruta_captura": "lote_detalle",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "cantidad_disponible",
+        "seccion": "Datos del lote",
+        "campo": "cantidad",
+        "mensaje": "El lote debe tener una cantidad disponible mayor a cero.",
+        "ruta_captura": "lote_detalle",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "cosecha_activa",
+        "seccion": "Cosecha",
+        "campo": "activo",
+        "mensaje": "La cosecha asociada debe estar activa.",
+        "ruta_captura": "cosecha_registro",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "origen_finca_activa",
+        "seccion": "Origen",
+        "campo": "finca.activo",
+        "mensaje": "La finca de origen debe estar registrada y activa.",
+        "ruta_captura": "finca_registro",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "municipio_origen",
+        "seccion": "Origen",
+        "campo": "finca.municipio",
+        "mensaje": "La finca debe tener un municipio registrado.",
+        "ruta_captura": "finca_registro",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "variedad_cosecha",
+        "seccion": "Cosecha",
+        "campo": "variedad",
+        "mensaje": "La cosecha debe tener una variedad de café asignada.",
+        "ruta_captura": "cosecha_registro",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "proceso_beneficio",
+        "seccion": "Beneficio",
+        "campo": "proceso_beneficio",
+        "mensaje": "El lote debe tener asignado un proceso de beneficio.",
+        "ruta_captura": "lote_registro",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "etapas_beneficio",
+        "seccion": "Beneficio",
+        "campo": "etapas_beneficio",
+        "mensaje": "El lote debe tener al menos una etapa de beneficio registrada.",
+        "ruta_captura": "lote_etapa_registro",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "registro_calidad",
+        "seccion": "Calidad",
+        "campo": "caracteristicas_calidad",
+        "mensaje": "El lote debe tener un registro de características físicas y sensoriales.",
+        "ruta_captura": "lote_calidad",
+        "obligatorio": True,
+    },
+    {
+        "codigo": "datos_fisicos_sensoriales",
+        "seccion": "Calidad",
+        "campo": "puntaje_taza|humedad",
+        "mensaje": "La calidad debe incluir puntaje en taza o porcentaje de humedad.",
+        "ruta_captura": "lote_calidad",
+        "obligatorio": True,
+    },
+)
+
+
+def obtener_requisitos_minimos_trazabilidad_lote() -> tuple:
+    """
+    HU28-ST2 (SCRUM-300): devuelve la lista central de requisitos mínimos
+    de trazabilidad y calidad que deben cumplirse antes de publicar un lote.
+
+    La tupla conserva el orden de presentación y permite que publicación,
+    ficha digital y futuros indicadores reutilicen la misma lista.
+    """
+    return tuple(dict(requisito) for requisito in REQUISITOS_MINIMOS_TRAZABILIDAD_LOTE)
+
+
+def evaluar_completitud_trazabilidad_lote(lote_or_id: Union[Lote, int, str]) -> Dict[str, Any]:
+    """
+    HU28-ST5 (SCRUM-303): evaluador reutilizable de completitud mínima
+    de trazabilidad y calidad antes de publicar un lote.
+
+    Reutiliza la ponderación de ficha digital existente y la lista central
+    HU28-ST2, devolviendo el porcentaje, faltantes estructurados y el
+    indicador que determina si la publicación puede permitirse.
+    """
+    if isinstance(lote_or_id, Lote):
+        lote = lote_or_id
+    else:
+        qs = Lote.objects.select_related(
+            "cosecha",
+            "cosecha__finca",
+            "cosecha__finca__municipio",
+            "cosecha__variedad",
+            "proceso_beneficio",
+            "estado_lote",
+        )
+        try:
+            if isinstance(lote_or_id, int) or str(lote_or_id).isdigit():
+                lote = qs.get(pk=int(lote_or_id))
+            else:
+                lote = qs.get(codigo=str(lote_or_id).strip().upper())
+        except (Lote.DoesNotExist, ValueError, TypeError):
+            raise ValidationError({"lote": "El lote indicado no existe."})
+
+    cosecha = getattr(lote, "cosecha", None)
+    finca = getattr(cosecha, "finca", None) if cosecha else None
+
+    try:
+        municipio = finca.municipio if finca else None
+    except ObjectDoesNotExist:
+        municipio = None
+
+    etapas = list(
+        lote.etapas_beneficio.filter(activo=True).values(
+            "etapa",
+            "fecha",
+            "observaciones",
+        )
+    )
+
+    try:
+        calidad = lote.caracteristicas_calidad
+    except CaracteristicasCalidad.DoesNotExist:
+        calidad = None
+
+    calidad_info = None
+    if calidad is not None:
+        calidad_info = {
+            "humedad": calidad.humedad,
+            "merma": calidad.merma,
+            "puntaje_taza": calidad.puntaje_taza,
+            "perfil_sensorial": calidad.perfil_sensorial,
+            "observaciones": calidad.observaciones,
+            "humedad_pct": calidad.humedad,
+            "puntaje_sca": calidad.puntaje_taza,
+        }
+
+    evaluacion_ficha = evaluar_consistencia_y_completitud_lote(
+        lote=lote,
+        finca=finca,
+        cosecha=cosecha,
+        proceso=lote.proceso_beneficio,
+        etapas_beneficio=etapas,
+        calidad_info=calidad_info,
+    )
+
+    faltantes = []
+
+    def agregar_faltante(codigo):
+        for requisito in REQUISITOS_MINIMOS_TRAZABILIDAD_LOTE:
+            if requisito["codigo"] == codigo:
+                faltantes.append(dict(requisito))
+                return
+
+    if not lote.activo:
+        agregar_faltante("lote_activo")
+    if lote.cantidad is None or lote.cantidad <= Decimal("0.00"):
+        agregar_faltante("cantidad_disponible")
+    if not cosecha or not cosecha.activo:
+        agregar_faltante("cosecha_activa")
+    if not finca or not finca.activo:
+        agregar_faltante("origen_finca_activa")
+    if finca and not municipio:
+        agregar_faltante("municipio_origen")
+    if not cosecha or not getattr(cosecha, "variedad", None):
+        agregar_faltante("variedad_cosecha")
+    if not lote.proceso_beneficio:
+        agregar_faltante("proceso_beneficio")
+    if not etapas:
+        agregar_faltante("etapas_beneficio")
+    if calidad is None:
+        agregar_faltante("registro_calidad")
+        agregar_faltante("datos_fisicos_sensoriales")
+    elif calidad.puntaje_taza is None and calidad.humedad is None:
+        agregar_faltante("datos_fisicos_sensoriales")
+
+    cumple = len(faltantes) == 0 and evaluacion_ficha["es_consistente"]
+
+    return {
+        "lote_id": lote.pk,
+        "lote_codigo": lote.codigo,
+        "porcentaje": evaluacion_ficha["porcentaje"],
+        "nivel_completitud": evaluacion_ficha["nivel"],
+        "color_nivel": evaluacion_ficha["color_nivel"],
+        "es_consistente": evaluacion_ficha["es_consistente"],
+        "cumple_requisitos_minimos": cumple,
+        "publicacion_permitida": cumple,
+        "faltantes": faltantes,
+        "campos_faltantes": [faltante["mensaje"] for faltante in faltantes],
+        "advertencias": evaluacion_ficha["advertencias"],
+        "campos_completos": evaluacion_ficha["campos_completos"],
+    }
+
+
+def construir_alerta_trazabilidad_lote(lote_or_id: Union[Lote, int, str]) -> Dict[str, Any]:
+    """
+    HU28-ST3 (SCRUM-301): transforma la evaluación técnica en una alerta
+    consumible por la interfaz, con mensaje, sección, campo y enlace directo
+    hacia el formulario necesario para completar el dato.
+    """
+    evaluacion = evaluar_completitud_trazabilidad_lote(lote_or_id)
+    lote_id = evaluacion["lote_id"]
+
+    alertas = []
+    for faltante in evaluacion["faltantes"]:
+        ruta_captura = faltante["ruta_captura"]
+        kwargs = None
+        if ruta_captura in ("lote_detalle", "lote_calidad", "lote_etapa_registro", "lote_registro"):
+            kwargs = {"pk": lote_id}
+        if ruta_captura == "lote_registro":
+            enlace = reverse("lote_registro")
+        elif ruta_captura in ("lote_calidad", "lote_etapa_registro", "lote_detalle"):
+            enlace = reverse(ruta_captura, kwargs=kwargs)
+        elif ruta_captura in ("finca_registro", "cosecha_registro"):
+            enlace = reverse(ruta_captura)
+        else:
+            enlace = reverse("lote_detalle", kwargs={"pk": lote_id})
+
+        alertas.append({
+            "codigo": faltante["codigo"],
+            "seccion": faltante["seccion"],
+            "campo": faltante["campo"],
+            "mensaje": faltante["mensaje"],
+            "enlace_captura": enlace,
+            "obligatorio": faltante["obligatorio"],
+        })
+
+    return {
+        "lote_id": lote_id,
+        "lote_codigo": evaluacion["lote_codigo"],
+        "tipo": "TRAZABILIDAD_INCOMPLETA" if alertas else "TRAZABILIDAD_COMPLETA",
+        "titulo": (
+            "Información de trazabilidad incompleta"
+            if alertas
+            else "Trazabilidad completa"
+        ),
+        "mensaje": (
+            "El lote no puede publicarse hasta completar los datos indicados."
+            if alertas
+            else "El lote cumple los requisitos mínimos de trazabilidad y calidad."
+        ),
+        "porcentaje": evaluacion["porcentaje"],
+        "puede_publicar": evaluacion["publicacion_permitida"],
+        "alertas": alertas,
+        "campos_faltantes": [alerta["mensaje"] for alerta in alertas],
+        "advertencias": evaluacion["advertencias"],
+    }
 def validar_lote_para_publicacion(lote: Lote) -> tuple[bool, list[str]]:
     """
     Evalúa si un lote cumple con la información mínima requerida para ser
@@ -1064,6 +1343,9 @@ def validar_lote_para_publicacion(lote: Lote) -> tuple[bool, list[str]]:
 
     if not lote.proceso_beneficio:
         errores.append("El lote debe tener asignado un proceso de beneficio (Lavado, Natural, Honey, etc.).")
+
+    if not lote.etapas_beneficio.filter(activo=True).exists():
+        errores.append("El lote debe tener al menos una etapa de beneficio registrada.")
 
     # Validación de calidad (HU-15)
     calidad = getattr(lote, "caracteristicas_calidad", None)
@@ -1525,6 +1807,43 @@ def resumen_trazabilidad_productor(productor_id) -> dict:
         "cosechas": detalle_cosechas,
         "por_estado": _distribucion("estado_lote__nombre", "Sin estado"),
         "por_proceso": _distribucion("proceso_beneficio__nombre", "Sin proceso"),
+    }
+
+
+def resumen_panel_productor(productor_id, trazabilidad=None) -> dict:
+    """
+    Indicadores del encabezado del panel "Mis Fincas": fincas (con y sin GPS),
+    lotes publicados en el catálogo, interesados nuevos y kilos cosechados que
+    todavía no se reparten en lotes.
+
+    Solo cuenta lo del productor indicado. `trazabilidad` es el resultado de
+    `resumen_trazabilidad_productor`; si ya se calculó, se reutiliza para no
+    repetir las consultas.
+    """
+    if trazabilidad is None:
+        trazabilidad = resumen_trazabilidad_productor(productor_id)
+
+    fincas = list(Finca.objects.filter(productor_id=productor_id, activo=True))
+    con_gps = sum(1 for finca in fincas if finca.tiene_georreferenciacion)
+    lotes_publicados = Lote.objects.filter(
+        cosecha__finca__productor_id=productor_id,
+        cosecha__finca__activo=True,
+        cosecha__activo=True,
+        activo=True,
+        publicado_en_catalogo=True,
+    ).count()
+    interesados_nuevos = listar_manifestaciones_interes_productor(
+        productor_id=productor_id, solo_no_vistas=True
+    ).count()
+    kg_sin_lotes = max(trazabilidad["kg_total"] - trazabilidad["kg_en_lotes"], 0.0)
+
+    return {
+        "total_fincas": len(fincas),
+        "fincas_con_gps": con_gps,
+        "fincas_sin_gps": len(fincas) - con_gps,
+        "lotes_publicados": lotes_publicados,
+        "interesados_nuevos": interesados_nuevos,
+        "kg_sin_lotes": round(kg_sin_lotes, 2),
     }
 
 
@@ -3110,14 +3429,26 @@ def registrar_venta_lote(
     5. Persistencia Inmutable: Se genera y persiste el registro de `VentaLote` con
        código de comprobante único, valores unitarios y totales liquidados (SCRUM-278).
     """
+    # Se bloquea la fila de la negociación para que dos solicitudes simultáneas
+    # no puedan formalizar la misma venta (la segunda espera y ve la venta ya creada).
     try:
-        negociacion = NegociacionLote.objects.select_related(
-            "lote", "lote__cosecha__finca"
-        ).get(pk=negociacion_id)
+        negociacion = (
+            NegociacionLote.objects.select_for_update(of=("self",))
+            .select_related("lote", "lote__cosecha__finca")
+            .get(pk=negociacion_id)
+        )
     except NegociacionLote.DoesNotExist:
         raise ValidationError({"negociacion": "La negociación indicada no existe."})
 
-    # 1. Validar que la negociación esté formalmente aceptada
+    # 1. Validar permisos / pertenencia del productor (antes de revelar cualquier
+    #    detalle del estado de la negociación a quien no es dueño del lote)
+    lote = negociacion.lote
+    productor_id = lote.cosecha.finca.productor_id
+    if usuario_actual_id is not None:
+        if str(usuario_actual_id) != str(productor_id):
+            raise ValidationError({"permiso": "No tiene autorización para registrar ventas de lotes pertenecientes a otro productor."})
+
+    # 2. Validar que la negociación esté formalmente aceptada
     if negociacion.estado != NegociacionLote.EstadoNegociacion.ACEPTADA:
         raise ValidationError({
             "negociacion": (
@@ -3126,23 +3457,19 @@ def registrar_venta_lote(
             )
         })
 
-    # 2. Validar que la negociación no tenga ya una venta previa asociada (OneToOne)
-    if hasattr(negociacion, "venta") and negociacion.venta is not None:
+    # 3. Validar que la negociación no tenga ya una venta previa asociada (OneToOne)
+    venta_previa = VentaLote.objects.filter(negociacion=negociacion).first()
+    if venta_previa is not None:
         raise ValidationError({
-            "negociacion": f"Esta negociación ya cuenta con una venta registrada (Comprobante {negociacion.venta.codigo_comprobante})."
+            "negociacion": f"Esta negociación ya cuenta con una venta registrada (Comprobante {venta_previa.codigo_comprobante})."
         })
-
-    # 3. Validar permisos / pertenencia del productor
-    lote = negociacion.lote
-    productor_id = lote.cosecha.finca.productor_id
-    if usuario_actual_id is not None:
-        if str(usuario_actual_id) != str(productor_id):
-            raise ValidationError({"permiso": "No tiene autorización para registrar ventas de lotes pertenecientes a otro productor."})
 
     # 4. Bloqueo transaccional de concurrencia sobre el lote
     lote_bloqueado = Lote.objects.select_for_update().get(pk=lote.pk)
     if not lote_bloqueado.activo:
         raise ValidationError({"lote": "El lote de café no se encuentra activo."})
+    if lote_bloqueado.estado_comercial == Lote.EstadoComercial.VENDIDO:
+        raise ValidationError({"lote": "El lote ya fue vendido en su totalidad y no admite nuevas ventas."})
 
     # 5. Resolver y validar cantidades y precios
     if cantidad_kg is not None:
@@ -3150,11 +3477,21 @@ def registrar_venta_lote(
             cant_dec = Decimal(str(cantidad_kg))
         except Exception:
             raise ValidationError({"cantidad_kg": "La cantidad ingresada no es un número válido."})
+        if not cant_dec.is_finite():
+            raise ValidationError({"cantidad_kg": "La cantidad ingresada no es un número válido."})
     else:
         cant_dec = negociacion.cantidad_kg
 
     if cant_dec <= Decimal("0.00"):
         raise ValidationError({"cantidad_kg": "La cantidad vendida debe ser estrictamente mayor a 0 kg."})
+
+    if cant_dec > negociacion.cantidad_kg:
+        raise ValidationError({
+            "cantidad_kg": (
+                f"La cantidad a vender ({cant_dec} kg) supera la cantidad acordada en la "
+                f"negociación ({negociacion.cantidad_kg} kg)."
+            )
+        })
 
     if cant_dec > lote_bloqueado.cantidad:
         raise ValidationError({
@@ -3169,11 +3506,17 @@ def registrar_venta_lote(
             precio_unit_dec = Decimal(str(precio_unitario_kg))
         except Exception:
             raise ValidationError({"precio_unitario_kg": "El precio unitario no es un valor numérico válido."})
+        if not precio_unit_dec.is_finite():
+            raise ValidationError({"precio_unitario_kg": "El precio unitario no es un valor numérico válido."})
     else:
         precio_unit_dec = negociacion.precio_acordado_por_kg or negociacion.precio_propuesto_por_kg
 
     if not precio_unit_dec or precio_unit_dec <= Decimal("0.00"):
         raise ValidationError({"precio_unitario_kg": "El precio unitario por kg debe ser mayor a 0 COP."})
+
+    observaciones_limpias = str(observaciones or "").strip()
+    if len(observaciones_limpias) > 1000:
+        raise ValidationError({"observaciones": "Las observaciones no pueden superar los 1000 caracteres."})
 
     precio_total_dec = (cant_dec * precio_unit_dec).quantize(Decimal("0.01"))
     fecha_operacion = fecha_venta or timezone.now()
@@ -3189,7 +3532,7 @@ def registrar_venta_lote(
         precio_unitario_kg=precio_unit_dec,
         precio_total=precio_total_dec,
         codigo_comprobante=codigo_vta,
-        observaciones=str(observaciones or "").strip(),
+        observaciones=observaciones_limpias,
         fecha_venta=fecha_operacion,
     )
     # Usuario es managed=False en el backend/pruebas de Supabase
@@ -3265,3 +3608,870 @@ def listar_compras_comprador(*, comprador_id):
     return VentaLote.objects.select_related(
         "lote", "lote__cosecha__finca", "negociacion"
     ).filter(comprador_id=comprador_id).order_by("-fecha_venta", "-id")
+
+
+# ==============================================================================
+# FLUJO DE LA PRODUCCIÓN: etapas, línea de tiempo y resumen por finca ("Mis Fincas")
+# ==============================================================================
+
+# Etapas que se muestran en el flujo, en orden: las fases del lote (catálogo
+# EstadoLote). "OTRO" agrupa los lotes sin estado o con un estado personalizado.
+ETAPAS_FLUJO = (
+    ("RECOLECCION", "Recolección"),
+    ("BENEFICIO", "Beneficio"),
+    ("ALMACENADO", "Almacenado"),
+    ("CATACION", "Catación"),
+    ("PUBLICADO", "Publicado"),
+    ("VENDIDO", "Vendido"),
+)
+CODIGO_ETAPA_OTRA = "OTRO"
+# Un lote que lleva más de estos días en una etapa previa a la publicación
+# aparece marcado en la línea de tiempo como "requiere atención".
+DIAS_ALERTA_ETAPA = 30
+_MESES_CORTOS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+_MESES_LARGOS = (
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+)
+
+
+def _fecha_corta(valor: date) -> str:
+    return f"{valor.day} {_MESES_CORTOS[valor.month - 1]}"
+
+
+def _kg_texto(valor) -> str:
+    """12345.5 -> '12.345,5' (miles con punto, decimales con coma, sin ceros sobrantes)."""
+    cifra = Decimal(str(valor)).quantize(Decimal("0.01"))
+    entero, _, decimales = f"{cifra:,.2f}".partition(".")
+    decimales = decimales.rstrip("0")
+    texto = entero.replace(",", ".")
+    return f"{texto},{decimales}" if decimales else texto
+
+
+def _a_fecha(valor) -> Optional[date]:
+    if valor is None:
+        return None
+    if hasattr(valor, "date"):
+        if timezone.is_aware(valor):
+            valor = timezone.localtime(valor)
+        return valor.date()
+    return valor
+
+
+def _porcentaje(parte, total) -> int:
+    return int(round(parte * 100 / total)) if total else 0
+
+
+def _clase_proceso(nombre_proceso: Optional[str]) -> str:
+    """lavado | honey | natural | anaerobico | generico (color de la etiqueta del proceso)."""
+    from usuarios.templatetags.catalogo_tags import foto_proceso
+
+    return foto_proceso(nombre_proceso) if nombre_proceso else "generico"
+
+
+def _codigo_etapa_lote(lote: Lote) -> str:
+    """Etapa del flujo en la que está un lote (la venta manda sobre la fase general)."""
+    if lote.estado_comercial in (Lote.EstadoComercial.VENDIDO, Lote.EstadoComercial.CERRADO):
+        return "VENDIDO"
+    codigo = ((lote.estado_lote.codigo if lote.estado_lote_id else "") or "").strip().upper()
+    codigo = CODIGO_FASE_EQUIVALENTE.get(codigo, codigo)
+    codigos = [c for c, _ in ETAPAS_FLUJO]
+    return codigo if codigo in codigos else CODIGO_ETAPA_OTRA
+
+
+def _segmentos_lote(lote: Lote, codigo_etapa: str, hoy: date) -> dict:
+    """
+    Tramos de la línea de tiempo de un lote. Las fechas conocidas son: la cosecha,
+    la primera y la última etapa de beneficio registradas, la publicación y la venta.
+    El tramo de la etapa actual llega hasta hoy; el de un lote vendido, hasta la venta.
+    """
+    inicio = min(lote.cosecha.fecha_cosecha, hoy)
+    indice = [c for c, _ in ETAPAS_FLUJO].index(codigo_etapa) if codigo_etapa != CODIGO_ETAPA_OTRA else -1
+
+    etapas = sorted(e.fecha for e in lote.etapas_beneficio.all() if e.activo)
+    creado = _a_fecha(lote.creado_en) or inicio
+    publicado = _a_fecha(lote.fecha_publicacion)
+    venta = None
+    ventas = [_a_fecha(v.fecha_venta) for v in lote.ventas.all() if v.fecha_venta]
+    if ventas:
+        venta = min(ventas)
+
+    def acotar(valor, minimo):
+        return max(minimo, min(valor, hoy))
+
+    tramos = []
+
+    def agregar(codigo, desde, hasta, forzar=False):
+        if forzar or hasta > desde or not tramos:
+            tramos.append({"codigo": codigo, "inicio": desde, "fin": hasta})
+
+    if indice == -1:
+        agregar(CODIGO_ETAPA_OTRA, inicio, hoy)
+        return {"tramos": tramos, "publicado": None, "vendido": None, "actual_desde": inicio}
+
+    inicio_beneficio = acotar(etapas[0] if etapas else creado, inicio)
+    fin_beneficio = acotar(etapas[-1] if etapas else inicio_beneficio, inicio_beneficio)
+    fin_recoleccion = inicio_beneficio if indice >= 1 else hoy
+    agregar("RECOLECCION", inicio, fin_recoleccion)
+    cursor = fin_recoleccion
+    actual_desde = inicio
+
+    if indice >= 1:
+        actual_desde = cursor
+        fin = hoy if indice == 1 else fin_beneficio
+        agregar("BENEFICIO", cursor, fin, forzar=(indice == 1))
+        cursor = fin
+    if indice >= 2:
+        if indice in (2, 3):
+            actual_desde = cursor
+            agregar(codigo_etapa, cursor, hoy, forzar=True)
+            cursor = hoy
+        else:
+            fin_pub = acotar(publicado, cursor) if publicado else cursor
+            if fin_pub > cursor:
+                agregar("ALMACENADO", cursor, fin_pub)
+            cursor = fin_pub
+    fecha_publicacion = None
+    fecha_venta = None
+    if indice >= 4:
+        actual_desde = cursor
+        fecha_publicacion = cursor
+        fin = hoy if indice == 4 else acotar(venta, cursor) if venta else cursor
+        agregar("PUBLICADO", cursor, fin, forzar=True)
+        if indice == 5:
+            fecha_venta = fin
+            actual_desde = fin
+    return {
+        "tramos": tramos,
+        "publicado": fecha_publicacion,
+        "vendido": fecha_venta,
+        "actual_desde": actual_desde,
+    }
+
+
+def resumen_flujo_produccion(productor_id, hoy: Optional[date] = None) -> dict:
+    """
+    Datos del bloque "Trazabilidad de mi producción" de Mis Fincas: flujo por etapa,
+    línea de tiempo por finca y tarjetas por finca. Solo cuenta lo del productor
+    indicado (fincas, cosechas y lotes activos). Las posiciones de la línea de tiempo
+    se entregan ya en porcentaje para que la plantilla solo las dibuje.
+    """
+    hoy = hoy or timezone.localdate()
+    nombres = {
+        (e.codigo or "").strip().upper(): e.nombre
+        for e in EstadoLote.objects.filter(activo=True)
+    }
+    etapas = [
+        {"codigo": c, "nombre": nombres.get(c, n), "lotes": 0, "kg": Decimal("0.00")}
+        for c, n in ETAPAS_FLUJO
+    ]
+    etapa_por_codigo = {e["codigo"]: e for e in etapas}
+    etapa_otra = {"codigo": CODIGO_ETAPA_OTRA, "nombre": "Sin estado", "lotes": 0, "kg": Decimal("0.00")}
+
+    cosechas = list(
+        Cosecha.objects.filter(finca__productor_id=productor_id, finca__activo=True, activo=True)
+        .select_related("finca__municipio")
+        .order_by("fecha_cosecha", "id")
+    )
+    lotes = list(
+        Lote.objects.filter(
+            cosecha__finca__productor_id=productor_id,
+            cosecha__finca__activo=True,
+            cosecha__activo=True,
+            activo=True,
+        )
+        .select_related("cosecha__finca__municipio", "estado_lote", "proceso_beneficio")
+        .prefetch_related("etapas_beneficio", "ventas")
+        .order_by("cosecha__fecha_cosecha", "creado_en", "id")
+    )
+
+    por_finca = {}
+    for cosecha in cosechas:
+        finca = cosecha.finca
+        datos = por_finca.setdefault(finca.pk, {
+            "id": finca.pk,
+            "nombre": finca.nombre,
+            "ubicacion": ", ".join(
+                p for p in (
+                    finca.municipio.nombre if finca.municipio_id else "",
+                    finca.municipio.departamento if finca.municipio_id else "",
+                ) if p
+            ),
+            "cosechas": 0,
+            "kg_cosechados": Decimal("0.00"),
+            "kg_en_lotes": Decimal("0.00"),
+            "ultima_cosecha": None,
+            "lotes": [],
+            "por_etapa": {},
+            "procesos": [],
+        })
+        datos["cosechas"] += 1
+        datos["kg_cosechados"] += cosecha.cantidad_total
+        datos["kg_en_lotes"] += cosecha.cantidad_total - cosecha.cantidad_disponible
+        if datos["ultima_cosecha"] is None or cosecha.fecha_cosecha > datos["ultima_cosecha"]:
+            datos["ultima_cosecha"] = cosecha.fecha_cosecha
+
+    filas = []
+    for lote in lotes:
+        finca = lote.cosecha.finca
+        codigo_etapa = _codigo_etapa_lote(lote)
+        etapa = etapa_por_codigo.get(codigo_etapa, etapa_otra)
+        etapa["lotes"] += 1
+        etapa["kg"] += lote.cantidad
+        segmentos = _segmentos_lote(lote, codigo_etapa, hoy)
+        dias = (hoy - segmentos["actual_desde"]).days if codigo_etapa != "VENDIDO" else 0
+        indice = [c for c, _ in ETAPAS_FLUJO].index(codigo_etapa) if codigo_etapa != CODIGO_ETAPA_OTRA else -1
+        proceso = lote.proceso_beneficio.nombre if lote.proceso_beneficio_id else "Sin proceso"
+        fila = {
+            "codigo": lote.codigo,
+            "finca_id": finca.pk,
+            "finca": finca.nombre,
+            "kg": lote.cantidad,
+            "kg_texto": _kg_texto(lote.cantidad),
+            "proceso": proceso,
+            "proceso_clase": _clase_proceso(lote.proceso_beneficio.nombre if lote.proceso_beneficio_id else None),
+            "etapa_codigo": codigo_etapa,
+            "etapa_nombre": etapa["nombre"],
+            "desde": segmentos["actual_desde"],
+            "desde_texto": _fecha_corta(segmentos["actual_desde"]),
+            "dias_en_etapa": dias,
+            "requiere_atencion": 0 <= indice <= 3 and dias > DIAS_ALERTA_ETAPA,
+            "tramos": segmentos["tramos"],
+            "publicado": segmentos["publicado"],
+            "vendido": segmentos["vendido"],
+            "inicio": segmentos["tramos"][0]["inicio"],
+        }
+        filas.append(fila)
+        datos = por_finca.get(finca.pk)
+        if datos is not None:
+            datos["lotes"].append(fila)
+            datos["por_etapa"][codigo_etapa] = datos["por_etapa"].get(codigo_etapa, Decimal("0.00")) + lote.cantidad
+            if proceso not in [p["nombre"] for p in datos["procesos"]]:
+                datos["procesos"].append({"nombre": proceso, "clase": fila["proceso_clase"]})
+
+    # ---- flujo: de lo cosechado a lo que está en lotes, y de ahí a cada etapa ----
+    kg_cosechados = sum((c.cantidad_total for c in cosechas), Decimal("0.00"))
+    kg_en_lotes = sum((f["kg"] for f in filas), Decimal("0.00"))
+    kg_sin_lotear = max(kg_cosechados - kg_en_lotes, Decimal("0.00"))
+    lista_etapas = list(etapas) + ([etapa_otra] if etapa_otra["lotes"] else [])
+    for etapa in lista_etapas:
+        etapa["porcentaje"] = _porcentaje(etapa["kg"], kg_en_lotes)
+        etapa["kg_texto"] = _kg_texto(etapa["kg"])
+        etapa["tip"] = (
+            f"{etapa['nombre']}\n{etapa['lotes']} lote{'s' if etapa['lotes'] != 1 else ''}"
+            f" · {etapa['kg_texto']} kg\n{etapa['porcentaje']}% de lo que ya está en lotes"
+        )
+    en_lotes_pct = _porcentaje(kg_en_lotes, kg_cosechados)
+    flujo = {
+        "kg_cosechados": kg_cosechados,
+        "kg_cosechados_texto": _kg_texto(kg_cosechados),
+        "kg_en_lotes": kg_en_lotes,
+        "kg_en_lotes_texto": _kg_texto(kg_en_lotes),
+        "kg_sin_lotear": kg_sin_lotear,
+        "kg_sin_lotear_texto": _kg_texto(kg_sin_lotear),
+        "en_lotes_pct": en_lotes_pct,
+        "sin_lotear_pct": 100 - en_lotes_pct if kg_cosechados else 0,
+        "total_lotes": len(filas),
+        "etapas": lista_etapas,
+        "etapas_con_lotes": [e for e in lista_etapas if e["kg"] > 0],
+    }
+
+    # ---- línea de tiempo: eje de meses y posición (%) de cada tramo ----
+    linea = {"carriles": [], "meses": [], "cuadricula": [], "hoy_pct": 0, "hoy_texto": _fecha_corta(hoy)}
+    if filas:
+        primero = min(f["inicio"] for f in filas) - timedelta(days=12)
+        desde = date(primero.year, primero.month, 1)
+        tope = hoy + timedelta(days=21)
+        hasta = date(tope.year + (tope.month // 12), tope.month % 12 + 1, 1)
+        total_dias = max((hasta - desde).days, 1)
+
+        def pos(valor: date) -> float:
+            return round((valor - desde).days * 100 / total_dias, 3)
+
+        cursor = desde
+        while cursor < hasta:
+            siguiente = date(cursor.year + (cursor.month // 12), cursor.month % 12 + 1, 1)
+            linea["meses"].append({
+                "nombre": _MESES_LARGOS[cursor.month - 1][:3],
+                "anio": cursor.year,
+                "izquierda": pos(cursor),
+                "ancho": round(pos(siguiente) - pos(cursor), 3),
+            })
+            if cursor != desde:
+                linea["cuadricula"].append(pos(cursor))
+            cursor = siguiente
+        linea["hoy_pct"] = pos(hoy)
+        nombres_etapa = {e["codigo"]: e["nombre"] for e in lista_etapas}
+        for datos in por_finca.values():
+            filas_finca = []
+            for fila in datos["lotes"]:
+                tramos = []
+                for i, tramo in enumerate(fila["tramos"]):
+                    dias_tramo = (tramo["fin"] - tramo["inicio"]).days
+                    es_actual = tramo["fin"] == hoy and fila["etapa_codigo"] != "VENDIDO"
+                    tramos.append({
+                        "codigo": tramo["codigo"],
+                        "izquierda": pos(tramo["inicio"]),
+                        "ancho": max(round(pos(tramo["fin"]) - pos(tramo["inicio"]), 3), 0.4),
+                        "primero": i == 0,
+                        "ultimo": i == len(fila["tramos"]) - 1,
+                        "tip": (
+                            f"{nombres_etapa.get(tramo['codigo'], tramo['codigo'].title())}\n"
+                            f"{fila['codigo']} · {fila['kg_texto']} kg\n"
+                            f"{_fecha_corta(tramo['inicio'])} → "
+                            f"{'hoy' if es_actual else _fecha_corta(tramo['fin'])} "
+                            f"({dias_tramo} día{'s' if dias_tramo != 1 else ''})\n"
+                            f"Proceso: {fila['proceso']}"
+                        ),
+                    })
+                hitos = []
+                if fila["publicado"]:
+                    hitos.append({
+                        "tipo": "publicado", "izquierda": pos(fila["publicado"]),
+                        "tip": f"Publicado en el catálogo\n{fila['codigo']} · {_fecha_corta(fila['publicado'])}",
+                    })
+                if fila["vendido"]:
+                    hitos.append({
+                        "tipo": "vendido", "izquierda": pos(fila["vendido"]),
+                        "tip": f"Vendido\n{fila['codigo']} · {_fecha_corta(fila['vendido'])}",
+                    })
+                filas_finca.append({
+                    "codigo": fila["codigo"],
+                    "izquierda": pos(fila["inicio"]),
+                    "tramos": tramos,
+                    "hitos": hitos,
+                    "alerta": fila["requiere_atencion"],
+                    "alerta_izquierda": pos(hoy),
+                    "alerta_texto": f"{fila['dias_en_etapa']} d en {fila['etapa_nombre']}",
+                })
+            if filas_finca:
+                kg_finca = sum((f["kg"] for f in datos["lotes"]), Decimal("0.00"))
+                linea["carriles"].append({
+                    "finca": datos["nombre"],
+                    "resumen": (
+                        f"{len(filas_finca)} lote{'s' if len(filas_finca) != 1 else ''}"
+                        f" · {_kg_texto(kg_finca)} kg"
+                    ),
+                    "lotes": filas_finca,
+                })
+
+    # ---- tarjetas por finca ----
+    tarjetas = []
+    for datos in por_finca.values():
+        kg_c = datos["kg_cosechados"]
+        kg_l = datos["kg_en_lotes"]
+        partes = [
+            {
+                "codigo": e["codigo"], "nombre": e["nombre"], "kg": datos["por_etapa"][e["codigo"]],
+                "tip": f"{e['nombre']}\n{_kg_texto(datos['por_etapa'][e['codigo']])} kg",
+            }
+            for e in lista_etapas if datos["por_etapa"].get(e["codigo"])
+        ]
+        sin_lotear = max(kg_c - kg_l, Decimal("0.00"))
+        if sin_lotear > 0:
+            partes.append({
+                "codigo": "SINLOTEAR", "nombre": "Sin lotear", "kg": sin_lotear,
+                "tip": f"Sin lotear\n{_kg_texto(sin_lotear)} kg",
+            })
+        tarjetas.append({
+            "nombre": datos["nombre"],
+            "ubicacion": datos["ubicacion"],
+            "cosechas": datos["cosechas"],
+            "lotes": len(datos["lotes"]),
+            "kg_cosechados_texto": _kg_texto(kg_c),
+            "en_lotes_pct": _porcentaje(kg_l, kg_c),
+            "ultima_cosecha_texto": _fecha_corta(datos["ultima_cosecha"]) if datos["ultima_cosecha"] else "—",
+            "partes": [{**p, "kg": float(p["kg"])} for p in partes],
+            "procesos": datos["procesos"],
+        })
+
+    publicados = etapa_por_codigo["PUBLICADO"]
+    vendidos = etapa_por_codigo["VENDIDO"]
+    return {
+        "hoy": hoy,
+        "total_cosechas": len(cosechas),
+        "flujo": flujo,
+        "kpis": {
+            "publicados_lotes": publicados["lotes"],
+            "publicados_kg_texto": publicados["kg_texto"],
+            "vendidos_lotes": vendidos["lotes"],
+            "vendidos_kg_texto": vendidos["kg_texto"],
+            "atencion": sum(1 for f in filas if f["requiere_atencion"]),
+            "dias_alerta": DIAS_ALERTA_ETAPA,
+        },
+        "linea": linea,
+        "tarjetas": tarjetas,
+        "tabla": [
+            {
+                "codigo": f["codigo"], "finca": f["finca"], "kg_texto": f["kg_texto"],
+                "proceso": f["proceso"], "etapa": f["etapa_nombre"],
+                "desde_texto": f["desde_texto"], "dias": f["dias_en_etapa"],
+                "atencion": f["requiere_atencion"],
+            }
+            for f in filas
+        ],
+    }
+
+
+# ==============================================================================
+# SERVICIOS DE ANALÍTICA E INDICADORES (HU-26 / SCRUM-235 / SCRUM-286 / SCRUM-288)
+# ==============================================================================
+
+def resolver_rol_usuario(usuario) -> str:
+    """
+    Determina de forma uniforme el código de rol de un usuario del sistema,
+    admitiendo superusuarios, staff, perfiles con relación a Rol o usuarios anónimos.
+    """
+    if usuario is None or not getattr(usuario, "is_authenticated", True):
+        return "ANONIMO"
+    if getattr(usuario, "is_superuser", False) or getattr(usuario, "is_staff", False):
+        return "ADMINISTRADOR"
+    rol_obj = getattr(usuario, "rol", None)
+    if rol_obj:
+        if hasattr(rol_obj, "codigo"):
+            return str(rol_obj.codigo).upper()
+        return str(rol_obj).upper()
+    return "PRODUCTOR"
+
+
+def obtener_metricas_dashboard(
+    usuario=None,
+    *,
+    rol_override: Optional[str] = None,
+    filtros: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Calcula de forma consolidada, atómica y optimizada los indicadores analíticos
+    de trazabilidad y comercialización para el Dashboard de Café Pérgamo
+    (HU-26 / SCRUM-235 / HU26-ST2 / HU26-ST3).
+
+    Políticas de Aislamiento y Control de Acceso (RBAC):
+    - Rol 'ASOCIACION' o 'ADMINISTRADOR': visión panorámica de todos los lotes,
+      productores y ventas consolidadas de la región (Norte de Santander).
+    - Rol 'PRODUCTOR': aislamiento estricto sobre sus fincas, lotes y ventas propias.
+
+    Estructura de Retorno (DTO Analítico):
+    - `resumen_general`: contadores macro (total_lotes, total_fincas, total_municipios).
+    - `indicadores_trazabilidad`: lotes activos, distribución por etapas de beneficio
+      (Cosecha, Despulpado, Fermentación, Lavado, Secado), lotes por estado comercial,
+      porcentaje de completitud promedio, puntaje SCA de catación y lotes con QR.
+    - `indicadores_comercializacion`: volumen en kg (producido, vendido, disponible en catálogo),
+      ingresos totales en COP, precio promedio por kg, total de ventas y embudo de negociaciones.
+    - `distribucion_regional`: desglose de producción, ventas e ingresos por municipio.
+    - `filtros_aplicados`: parámetros de fecha, municipio o estado evaluados.
+    """
+    rol = (rol_override or resolver_rol_usuario(usuario)).upper()
+    es_asociacion_o_admin = rol in ("ADMINISTRADOR", "ASOCIACION")
+
+    filtros = filtros or {}
+    municipio_id = filtros.get("municipio_id")
+    variedad_id = filtros.get("variedad_id")
+    productor_filtro_id = filtros.get("productor_id")
+    fecha_inicio = filtros.get("fecha_inicio")
+    fecha_fin = filtros.get("fecha_fin")
+    estado_comercial = filtros.get("estado_comercial")
+    finca_id = filtros.get("finca_id")
+
+    if isinstance(fecha_inicio, str) and fecha_inicio.strip():
+        fecha_inicio = parse_date(fecha_inicio.strip())
+    if isinstance(fecha_fin, str) and fecha_fin.strip():
+        fecha_fin = parse_date(fecha_fin.strip())
+
+    # Querysets base
+    qs_fincas = Finca.objects.filter(activo=True)
+    qs_cosechas = Cosecha.objects.filter(finca__activo=True, activo=True)
+    qs_lotes = Lote.objects.filter(cosecha__finca__activo=True)
+    qs_ventas = VentaLote.objects.select_related("lote", "lote__cosecha__finca")
+    qs_negociaciones = NegociacionLote.objects.select_related("lote", "lote__cosecha__finca")
+
+    # Aislamiento RBAC por productor
+    if not es_asociacion_o_admin and usuario is not None:
+        if isinstance(usuario, (uuid.UUID, int, str)):
+            productor_id = usuario
+        elif getattr(usuario, "is_authenticated", True):
+            productor_id = getattr(usuario, "id", None) or getattr(usuario, "pk", None)
+        else:
+            productor_id = None
+        if productor_id:
+            qs_fincas = qs_fincas.filter(productor_id=productor_id)
+            qs_cosechas = qs_cosechas.filter(finca__productor_id=productor_id)
+            qs_lotes = qs_lotes.filter(cosecha__finca__productor_id=productor_id)
+            qs_ventas = qs_ventas.filter(lote__cosecha__finca__productor_id=productor_id)
+            qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__productor_id=productor_id)
+    elif es_asociacion_o_admin and productor_filtro_id:
+        # Filtro opcional de productor específico para roles Asociación/Admin
+        qs_fincas = qs_fincas.filter(productor_id=productor_filtro_id)
+        qs_cosechas = qs_cosechas.filter(finca__productor_id=productor_filtro_id)
+        qs_lotes = qs_lotes.filter(cosecha__finca__productor_id=productor_filtro_id)
+        qs_ventas = qs_ventas.filter(lote__cosecha__finca__productor_id=productor_filtro_id)
+        qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__productor_id=productor_filtro_id)
+
+    # Filtros condicionales
+    if finca_id:
+        qs_fincas = qs_fincas.filter(pk=finca_id)
+        qs_cosechas = qs_cosechas.filter(finca_id=finca_id)
+        qs_lotes = qs_lotes.filter(cosecha__finca_id=finca_id)
+        qs_ventas = qs_ventas.filter(lote__cosecha__finca_id=finca_id)
+        qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca_id=finca_id)
+
+    if municipio_id:
+        qs_fincas = qs_fincas.filter(municipio_id=municipio_id)
+        qs_cosechas = qs_cosechas.filter(finca__municipio_id=municipio_id)
+        qs_lotes = qs_lotes.filter(cosecha__finca__municipio_id=municipio_id)
+        qs_ventas = qs_ventas.filter(lote__cosecha__finca__municipio_id=municipio_id)
+        qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__municipio_id=municipio_id)
+
+    if variedad_id:
+        qs_cosechas = qs_cosechas.filter(variedad_id=variedad_id)
+        qs_lotes = qs_lotes.filter(cosecha__variedad_id=variedad_id)
+        qs_ventas = qs_ventas.filter(lote__cosecha__variedad_id=variedad_id)
+        qs_negociaciones = qs_negociaciones.filter(lote__cosecha__variedad_id=variedad_id)
+
+    if estado_comercial:
+        qs_lotes = qs_lotes.filter(estado_comercial=str(estado_comercial).upper())
+
+    if fecha_inicio:
+        qs_cosechas = qs_cosechas.filter(fecha_cosecha__gte=fecha_inicio)
+        qs_lotes = qs_lotes.filter(cosecha__fecha_cosecha__gte=fecha_inicio)
+        qs_ventas = qs_ventas.filter(fecha_venta__date__gte=fecha_inicio)
+
+    if fecha_fin:
+        qs_cosechas = qs_cosechas.filter(fecha_cosecha__lte=fecha_fin)
+        qs_lotes = qs_lotes.filter(cosecha__fecha_cosecha__lte=fecha_fin)
+        qs_ventas = qs_ventas.filter(fecha_venta__date__lte=fecha_fin)
+
+    # 1. Resumen General
+    total_lotes = qs_lotes.count()
+    total_fincas = qs_fincas.count()
+    total_cosechas = qs_cosechas.count()
+    total_municipios = qs_fincas.values("municipio_id").distinct().count()
+    total_productores = qs_fincas.values("productor_id").distinct().count()
+
+    # 2. Indicadores de Trazabilidad
+    lotes_ids = list(qs_lotes.values_list("id", flat=True))
+    etapas_qs = EtapaBeneficio.objects.filter(lote_id__in=lotes_ids, activo=True)
+
+    despulpado_cnt = etapas_qs.filter(etapa=EtapaBeneficio.TipoEtapa.DESPULPADO).values("lote_id").distinct().count()
+    fermentacion_cnt = etapas_qs.filter(etapa=EtapaBeneficio.TipoEtapa.FERMENTACION).values("lote_id").distinct().count()
+    lavado_cnt = etapas_qs.filter(etapa=EtapaBeneficio.TipoEtapa.LAVADO).values("lote_id").distinct().count()
+    secado_cnt = etapas_qs.filter(etapa=EtapaBeneficio.TipoEtapa.SECADO).values("lote_id").distinct().count()
+
+    distribucion_etapas = {
+        "cosecha": total_lotes,
+        "despulpado": despulpado_cnt,
+        "fermentacion": fermentacion_cnt,
+        "lavado": lavado_cnt,
+        "secado": secado_cnt,
+    }
+
+    estados_agg = {e[0].lower(): 0 for e in Lote.EstadoComercial.choices}
+    for item in qs_lotes.values("estado_comercial").annotate(c=Count("id")):
+        k = str(item["estado_comercial"]).lower()
+        estados_agg[k] = item["c"]
+
+    calidad_qs = CaracteristicasCalidad.objects.filter(lote_id__in=lotes_ids)
+    lotes_con_evaluacion_calidad = calidad_qs.count()
+    avg_catacion = calidad_qs.filter(puntaje_taza__isnull=False).aggregate(avg_taza=Avg("puntaje_taza"))["avg_taza"]
+    puntaje_catacion_promedio = round(float(avg_catacion), 2) if avg_catacion is not None else 0.0
+
+    lotes_con_qr = CodigoQRLote.objects.filter(lote_id__in=lotes_ids).values("lote_id").distinct().count()
+
+    # Porcentaje de completitud promedio de trazabilidad
+    if total_lotes > 0:
+        georref_count = qs_lotes.filter(
+            cosecha__finca__latitud__isnull=False,
+            cosecha__finca__longitud__isnull=False,
+        ).count()
+        proceso_count = qs_lotes.filter(proceso_beneficio__isnull=False).count()
+        etapas_count = etapas_qs.values("lote_id").distinct().count()
+        calidad_count = lotes_con_evaluacion_calidad
+
+        # Ponderación técnica: Base (40) + Georref (10) + Proceso (15) + Etapas (15) + Calidad (20) = 100%
+        suma_porcentajes = (
+            (total_lotes * 40)
+            + (georref_count * 10)
+            + (proceso_count * 15)
+            + (etapas_count * 15)
+            + (calidad_count * 20)
+        )
+        porcentaje_completitud_promedio = round(float(suma_porcentajes) / total_lotes, 2)
+    else:
+        porcentaje_completitud_promedio = 0.0
+
+    # 3. Indicadores de Comercialización
+    ventas_agg = qs_ventas.aggregate(
+        total_kg=Sum("cantidad_kg"),
+        total_cop=Sum("precio_total"),
+        total_ventas=Count("id"),
+    )
+    volumen_vendido_kg = float(ventas_agg["total_kg"] or Decimal("0.00"))
+    ingresos_totales_cop = float(ventas_agg["total_cop"] or Decimal("0.00"))
+    total_ventas_concretadas = ventas_agg["total_ventas"] or 0
+
+    precio_promedio_kg_cop = (
+        round(ingresos_totales_cop / volumen_vendido_kg, 2)
+        if volumen_vendido_kg > 0
+        else 0.0
+    )
+
+    volumen_disp_agg = (
+        qs_lotes.filter(publicado_en_catalogo=True)
+        .exclude(estado_comercial=Lote.EstadoComercial.VENDIDO)
+        .aggregate(sum_disp=Sum("cantidad"))["sum_disp"]
+        or Decimal("0.00")
+    )
+    volumen_disponible_catalogo_kg = float(volumen_disp_agg)
+
+    volumen_lotes_actual_kg = float(qs_lotes.aggregate(s=Sum("cantidad"))["s"] or Decimal("0.00"))
+    volumen_total_producido_kg = round(volumen_lotes_actual_kg + volumen_vendido_kg, 2)
+
+    neg_total = qs_negociaciones.count()
+    neg_estados = {
+        "total": neg_total,
+        "solicitadas": qs_negociaciones.filter(estado=NegociacionLote.EstadoNegociacion.SOLICITADA).count(),
+        "en_negociacion": qs_negociaciones.filter(estado=NegociacionLote.EstadoNegociacion.EN_NEGOCIACION).count(),
+        "aceptadas": qs_negociaciones.filter(estado=NegociacionLote.EstadoNegociacion.ACEPTADA).count(),
+        "rechazadas": qs_negociaciones.filter(estado=NegociacionLote.EstadoNegociacion.RECHAZADA).count(),
+        "canceladas": qs_negociaciones.filter(estado=NegociacionLote.EstadoNegociacion.CANCELADA).count(),
+    }
+
+    tasa_conversion_ventas_pct = (
+        round((total_ventas_concretadas / neg_total) * 100, 2)
+        if neg_total > 0
+        else 0.0
+    )
+
+    # 4. Distribución Regional por Municipio (consultas agregadas sin N+1)
+    lotes_por_mun = {
+        row["cosecha__finca__municipio_id"]: row
+        for row in qs_lotes.values("cosecha__finca__municipio_id").annotate(
+            total_lotes=Count("id"),
+            kg_prod=Sum("cantidad"),
+        )
+    }
+    ventas_por_mun = {
+        row["lote__cosecha__finca__municipio_id"]: row
+        for row in qs_ventas.values("lote__cosecha__finca__municipio_id").annotate(
+            s_kg=Sum("cantidad_kg"),
+            s_cop=Sum("precio_total"),
+        )
+    }
+    sca_por_mun = {
+        row["lote__cosecha__finca__municipio_id"]: row["avg_taza"]
+        for row in calidad_qs.filter(puntaje_taza__isnull=False)
+        .values("lote__cosecha__finca__municipio_id")
+        .annotate(avg_taza=Avg("puntaje_taza"))
+    }
+
+    distribucion_regional = []
+    municipios_ids = list(qs_fincas.values_list("municipio_id", flat=True).distinct())
+    for mun in Municipio.objects.filter(id__in=municipios_ids).order_by("nombre"):
+        l_row = lotes_por_mun.get(mun.id, {})
+        v_row = ventas_por_mun.get(mun.id, {})
+        kg_prod = float(l_row.get("kg_prod") or Decimal("0.00"))
+        kg_vend = float(v_row.get("s_kg") or Decimal("0.00"))
+        ingr_cop = float(v_row.get("s_cop") or Decimal("0.00"))
+        avg_sca_mun = sca_por_mun.get(mun.id)
+
+        distribucion_regional.append({
+            "municipio_id": mun.id,
+            "municipio": mun.nombre,
+            "departamento": mun.departamento,
+            "total_lotes": l_row.get("total_lotes", 0),
+            "volumen_producido_kg": round(kg_prod + kg_vend, 2),
+            "volumen_vendido_kg": round(kg_vend, 2),
+            "ingresos_totales_cop": round(ingr_cop, 2),
+            "puntaje_sca_promedio": round(float(avg_sca_mun), 2) if avg_sca_mun is not None else 0.0,
+        })
+
+    # 5. Desglose de Producción y Comercialización por Variedad de Café (HU26-ST3)
+    lotes_por_var = {
+        row["cosecha__variedad_id"]: row
+        for row in qs_lotes.values("cosecha__variedad_id").annotate(
+            total_lotes=Count("id"),
+            kg_prod=Sum("cantidad"),
+            kg_disp=Sum(
+                "cantidad",
+                filter=Q(publicado_en_catalogo=True) & ~Q(estado_comercial=Lote.EstadoComercial.VENDIDO),
+            ),
+        )
+    }
+    ventas_por_var = {
+        row["lote__cosecha__variedad_id"]: row
+        for row in qs_ventas.values("lote__cosecha__variedad_id").annotate(
+            s_kg=Sum("cantidad_kg"),
+            s_cop=Sum("precio_total"),
+        )
+    }
+
+    volumen_por_variedad = []
+    variedades_ids = [vid for vid in qs_lotes.values_list("cosecha__variedad_id", flat=True).distinct() if vid]
+    for var in VariedadCafe.objects.filter(id__in=variedades_ids).order_by("nombre"):
+        l_row = lotes_por_var.get(var.id, {})
+        v_row = ventas_por_var.get(var.id, {})
+        kg_prod_var = float(l_row.get("kg_prod") or Decimal("0.00"))
+        kg_disp_var = float(l_row.get("kg_disp") or Decimal("0.00"))
+        kg_vend_var = float(v_row.get("s_kg") or Decimal("0.00"))
+        volumen_por_variedad.append({
+            "variedad_id": var.id,
+            "variedad": var.nombre,
+            "total_lotes": l_row.get("total_lotes", 0),
+            "volumen_producido_kg": round(kg_prod_var + kg_vend_var, 2),
+            "volumen_disponible_kg": round(kg_disp_var, 2),
+            "volumen_vendido_kg": round(kg_vend_var, 2),
+            "ingresos_totales_cop": round(float(v_row.get("s_cop") or Decimal("0.00")), 2),
+        })
+
+    # 6. Ranking Top Fincas Productivas (HU26-ST3) — ordena todas las fincas antes de tomar Top 5
+    lotes_por_finca = {
+        row["cosecha__finca_id"]: row
+        for row in qs_lotes.values("cosecha__finca_id").annotate(
+            total_lotes=Count("id"),
+            kg_prod=Sum("cantidad"),
+        )
+    }
+    ventas_por_finca = {
+        row["lote__cosecha__finca_id"]: row
+        for row in qs_ventas.values("lote__cosecha__finca_id").annotate(
+            s_kg=Sum("cantidad_kg"),
+            s_cop=Sum("precio_total"),
+        )
+    }
+
+    top_fincas = []
+    for f in qs_fincas.select_related("municipio"):
+        if f.id not in lotes_por_finca and f.id not in ventas_por_finca:
+            continue
+        l_row = lotes_por_finca.get(f.id, {})
+        v_row = ventas_por_finca.get(f.id, {})
+        kg_prod_f = float(l_row.get("kg_prod") or Decimal("0.00"))
+        kg_vend_f = float(v_row.get("s_kg") or Decimal("0.00"))
+        top_fincas.append({
+            "finca_id": f.id,
+            "nombre": f.nombre,
+            "municipio": f.municipio.nombre if f.municipio else "N/A",
+            "total_lotes": l_row.get("total_lotes", 0),
+            "volumen_producido_kg": round(kg_prod_f + kg_vend_f, 2),
+            "volumen_vendido_kg": round(kg_vend_f, 2),
+            "ingresos_totales_cop": round(float(v_row.get("s_cop") or Decimal("0.00")), 2),
+        })
+    top_fincas.sort(key=lambda x: x["volumen_producido_kg"], reverse=True)
+    top_fincas = top_fincas[:5]
+
+    return {
+        "rol_usuario": rol,
+        "es_asociacion_o_admin": es_asociacion_o_admin,
+        "resumen_general": {
+            "total_lotes": total_lotes,
+            "total_fincas": total_fincas,
+            "total_cosechas": total_cosechas,
+            "total_municipios": total_municipios,
+            "total_productores": total_productores,
+        },
+        "indicadores_trazabilidad": {
+            "total_lotes_trazables": total_lotes,
+            "distribucion_etapas": distribucion_etapas,
+            "etapas_beneficio": distribucion_etapas,
+            "lotes_por_estado_comercial": estados_agg,
+            "estados_lotes": estados_agg,
+            "porcentaje_completitud_promedio": porcentaje_completitud_promedio,
+            "completitud_promedio_porcentaje": porcentaje_completitud_promedio,
+            "puntaje_catacion_promedio": puntaje_catacion_promedio,
+            "puntaje_sca_promedio": puntaje_catacion_promedio,
+            "lotes_con_evaluacion_calidad": lotes_con_evaluacion_calidad,
+            "lotes_con_qr_generado": lotes_con_qr,
+            "lotes_con_qr": lotes_con_qr,
+        },
+        "indicadores_comercializacion": {
+            "volumen_total_producido_kg": volumen_total_producido_kg,
+            "volumen_disponible_catalogo_kg": volumen_disponible_catalogo_kg,
+            "volumen_vendido_kg": volumen_vendido_kg,
+            "ingresos_totales_cop": ingresos_totales_cop,
+            "precio_promedio_kg_cop": precio_promedio_kg_cop,
+            "total_ventas_concretadas": total_ventas_concretadas,
+            "resumen_negociaciones": neg_estados,
+            "embudo_negociaciones": neg_estados,
+            "tasa_conversion_ventas_pct": tasa_conversion_ventas_pct,
+            "tasa_conversion_porcentaje": tasa_conversion_ventas_pct,
+            "volumen_por_variedad": volumen_por_variedad,
+            "top_fincas": top_fincas,
+        },
+        "volumen_por_variedad": volumen_por_variedad,
+        "top_fincas": top_fincas,
+        "distribucion_regional": distribucion_regional,
+        "filtros_aplicados": {
+            "municipio_id": municipio_id,
+            "finca_id": finca_id,
+            "variedad_id": variedad_id,
+            "productor_id": productor_filtro_id,
+            "estado_comercial": estado_comercial,
+            "fecha_inicio": str(fecha_inicio) if fecha_inicio else None,
+            "fecha_fin": str(fecha_fin) if fecha_fin else None,
+        },
+    }
+
+
+def obtener_indicadores_dashboard(usuario=None, **kwargs) -> Dict[str, Any]:
+    """
+    Alias canónico de conveniencia para `obtener_metricas_dashboard`.
+    """
+    return obtener_metricas_dashboard(usuario, **kwargs)
+
+
+def obtener_opciones_filtro_dashboard(usuario=None, *, rol_override: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Retorna los catálogos y conjuntos de opciones válidos para poblar los filtros
+    interactivos del Dashboard analítico (HU26-ST3 / SCRUM-288).
+    Aplica aislamiento RBAC para que cada rol solo visualice opciones pertenecientes
+    a su ámbito de visibilidad.
+    """
+    rol = (rol_override or resolver_rol_usuario(usuario)).upper()
+    es_asociacion_o_admin = rol in ("ADMINISTRADOR", "ASOCIACION")
+
+    qs_fincas = Finca.objects.filter(activo=True)
+    qs_lotes = Lote.objects.filter(cosecha__finca__activo=True)
+
+    if not es_asociacion_o_admin and usuario is not None:
+        if isinstance(usuario, (uuid.UUID, int, str)):
+            productor_id = usuario
+        elif getattr(usuario, "is_authenticated", True):
+            productor_id = getattr(usuario, "id", None) or getattr(usuario, "pk", None)
+        else:
+            productor_id = None
+        if productor_id:
+            qs_fincas = qs_fincas.filter(productor_id=productor_id)
+            qs_lotes = qs_lotes.filter(cosecha__finca__productor_id=productor_id)
+
+    # Municipios presentes en las fincas filtradas
+    mun_ids = list(qs_fincas.values_list("municipio_id", flat=True).distinct())
+    municipios = [
+        {"id": m.id, "nombre": m.nombre, "departamento": m.departamento}
+        for m in Municipio.objects.filter(id__in=mun_ids).order_by("nombre")
+    ]
+
+    # Fincas
+    fincas = [
+        {"id": f.id, "nombre": f.nombre, "municipio": f.municipio.nombre if f.municipio else ""}
+        for f in qs_fincas.order_by("nombre")
+    ]
+
+    # Variedades de café presentes en los lotes
+    var_ids = list(qs_lotes.values_list("cosecha__variedad_id", flat=True).distinct())
+    variedades = [
+        {"id": v.id, "nombre": v.nombre}
+        for v in VariedadCafe.objects.filter(id__in=var_ids).order_by("nombre")
+    ]
+
+    # Estados comerciales
+    estados = [
+        {"codigo": c[0], "nombre": c[1]}
+        for c in Lote.EstadoComercial.choices
+    ]
+
+    return {
+        "municipios": municipios,
+        "fincas": fincas,
+        "variedades": variedades,
+        "estados_comerciales": estados,
+    }
+

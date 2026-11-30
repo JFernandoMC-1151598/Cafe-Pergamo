@@ -68,7 +68,7 @@ from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_http_methods
 
-from supabase_auth.errors import AuthApiError
+from supabase_auth.errors import AuthApiError, AuthError
 
 from .gestion_roles import CambioRolInvalido, cambiar_rol_usuario
 from .models import Rol, TipoDocumento, Usuario
@@ -441,8 +441,8 @@ def login_view(request: HttpRequest) -> HttpResponse:
             return render(request, "usuarios/login.html", {"email": correo})
             
         return _fallo_generico()
-    except RuntimeError as exc:
-        logger.error("Configuración de Supabase incompleta: %s", exc)
+    except (AuthError, RuntimeError) as exc:
+        logger.error("Error de servicio o configuración de Supabase Auth en login: %s", exc)
         error_msg = "El servicio de inicio de sesión no está disponible."
         if is_json_request:
             return JsonResponse({"error": error_msg}, status=503)

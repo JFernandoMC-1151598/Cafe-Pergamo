@@ -328,8 +328,12 @@ class AccountLockoutSecurityTests(TestCase):
             last_name="Segura"
         )
 
-    def test_failed_attempt_increments_counter(self):
+    @patch("usuarios.views.get_supabase_client")
+    def test_failed_attempt_increments_counter(self, mock_get_client):
         """1. Prueba que incrementa el contador ante cada contraseña errónea (RN03)."""
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthApiError(
+            "Invalid login credentials", 400, "invalid_credentials"
+        )
         # Realizar 3 intentos con contraseña errónea
         for i in range(1, 4):
             response = self.client.post(
@@ -345,8 +349,12 @@ class AccountLockoutSecurityTests(TestCase):
             self.assertFalse(registro.is_locked)
             self.assertIsNone(registro.locked_until)
 
-    def test_account_lockout_on_consecutive_failures(self):
+    @patch("usuarios.views.get_supabase_client")
+    def test_account_lockout_on_consecutive_failures(self, mock_get_client):
         """2. Prueba que bloquea el acceso tras alcanzar el límite y rechaza el intento N+1 (EX-3)."""
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthApiError(
+            "Invalid login credentials", 400, "invalid_credentials"
+        )
         # Ejecutar 5 intentos fallidos consecutivos (límite configurado = 5)
         for i in range(1, 6):
             response = self.client.post(
@@ -419,8 +427,12 @@ class AccountLockoutSecurityTests(TestCase):
         self.assertIsNone(registro.locked_until)
         self.assertFalse(registro.is_locked)
 
-    def test_generic_error_response_prevents_enumeration_rnf07(self):
+    @patch("usuarios.views.get_supabase_client")
+    def test_generic_error_response_prevents_enumeration_rnf07(self, mock_get_client):
         """4. Prueba que valida la respuesta de error genérica uniforme para prevenir enumeración (RNF07)."""
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthApiError(
+            "Invalid login credentials", 400, "invalid_credentials"
+        )
         # Caso A: Usuario existente con contraseña incorrecta
         res_existente = self.client.post(
             self.api_login_url,
@@ -442,6 +454,20 @@ class AccountLockoutSecurityTests(TestCase):
         # Ambos mensajes de error deben ser idénticos
         self.assertEqual(err_existente, err_inexistente)
         self.assertIn("incorrectos", err_existente)
+
+    @patch("usuarios.views.get_supabase_client")
+    def test_supabase_unknown_error_returns_503(self, mock_get_client):
+        """Si Supabase responde un error de transporte inesperado (AuthUnknownError), retorna 503."""
+        from supabase_auth.errors import AuthUnknownError
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthUnknownError(
+            "403 Forbidden", ValueError("proxy")
+        )
+        res = self.client.post(
+            self.api_login_url,
+            data=json.dumps({"email": self.email, "password": self.password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 503)
 
     def test_jwt_endpoint_account_lockout(self):
         """5. Prueba que el endpoint de tokens JWT (/api/auth/token/) bloquea el acceso tras 5 fallos."""
@@ -2850,6 +2876,97 @@ class ProductorRegistroHU05Tests(TestCase):
         self.assertEqual(data["usuario"]["correo"], self.datos_validos["email"])
 
 
+class LoginDisenoDivididoTests(TestCase):
+    """Rediseño visual del login: la estructura nueva conserva los ganchos del formulario."""
+
+    def setUp(self):
+        self.client = Client()
+        self.url = reverse('login')
+
+    def test_conserva_ids_y_acciones_del_formulario(self):
+        html = self.client.get(self.url).content.decode()
+        for fragmento in (
+            'id="loginForm"', 'id="email"', 'name="email"', 'id="password"',
+            'name="password"', 'id="togglePasswordBtn"', 'id="togglePasswordIcon"',
+            'id="remember_me"', 'id="submitLoginBtn"', 'id="general-alert"',
+            'id="email-feedback"', 'id="password-feedback"', 'csrfmiddlewaretoken',
+        ):
+            self.assertIn(fragmento, html)
+        self.assertIn(reverse('recuperar_contrasena'), html)
+        self.assertIn(reverse('registro'), html)
+
+    def test_muestra_diseno_dividido_con_carrusel_y_logo(self):
+        html = self.client.get(self.url).content.decode()
+        self.assertIn('login-shell', html)
+        self.assertIn('data-login-carousel', html)
+        self.assertEqual(html.count('data-slide'), 4)
+        self.assertIn('data-carousel-prev', html)
+        self.assertIn('data-carousel-next', html)
+        self.assertIn('img/logo-ufps.png', html)
+        self.assertIn('js/login_carousel.js', html)
+
+    def test_no_ofrece_login_social_inexistente(self):
+        html = self.client.get(self.url).content.decode().lower()
+        for proveedor in ('google', 'facebook', 'apple'):
+            self.assertNotIn('continuar con ' + proveedor, html)
+
+    def test_conserva_el_correo_al_fallar_el_envio(self):
+        response = self.client.post(self.url, {"email": "alguien@ejemplo.com", "password": ""})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="alguien@ejemplo.com"')
+
+    def test_escapa_el_correo_reinyectado(self):
+        response = self.client.post(self.url, {"email": '"><script>alert(1)</script>', "password": ""})
+        self.assertNotContains(response, '<script>alert(1)</script>')
+
+    def test_recursos_estaticos_del_carrusel_existen(self):
+        from django.contrib.staticfiles import finders
+        for ruta in (
+            'js/login_carousel.js', 'js/login.js', 'img/hero-coffee.jpg',
+            'img/card-finca.jpg', 'img/card-catalogo.jpg', 'img/card-trazabilidad.jpg',
+        ):
+            self.assertIsNotNone(finders.find(ruta), ruta)
 
 
+class RegistroDisenoDivididoTests(TestCase):
+    """Rediseño visual del registro: mismo estilo del login, con logo UFPS y carrusel."""
 
+    def setUp(self):
+        self.client = Client()
+        self.url = reverse('registro')
+
+    def test_conserva_ids_y_campos_del_formulario(self):
+        html = self.client.get(self.url).content.decode()
+        for campo in (
+            'first_name', 'last_name', 'email', 'phone', 'tipo_documento',
+            'numero_documento', 'role', 'password', 'confirm_password',
+        ):
+            self.assertIn('id="%s"' % campo, html)
+            self.assertIn('name="%s"' % campo, html)
+        for fragmento in (
+            'id="registroForm"', 'data-api-url="%s"' % reverse('api_registro'),
+            'data-login-url="%s"' % reverse('login'), 'id="general-alert"',
+            'id="general-alert-message"', 'id="productor-info"', 'id="email-feedback"',
+            'id="confirm-password-feedback"', 'id="numero-documento-feedback"',
+            'csrfmiddlewaretoken',
+        ):
+            self.assertIn(fragmento, html)
+
+    def test_roles_publicos_siguen_siendo_productor_y_comprador(self):
+        html = self.client.get(self.url).content.decode()
+        self.assertIn('value="PRODUCTOR"', html)
+        self.assertIn('value="COMPRADOR"', html)
+        self.assertNotIn('value="ADMINISTRADOR"', html)
+
+    def test_muestra_logo_ufps_y_carrusel(self):
+        html = self.client.get(self.url).content.decode()
+        self.assertIn('login-shell', html)
+        self.assertIn('register-shell', html)
+        self.assertIn('img/logo-ufps.png', html)
+        self.assertIn('Universidad Francisco de Paula Santander (UFPS)', html)
+        self.assertEqual(html.count('data-slide'), 4)
+        self.assertIn('js/registro.js', html)
+        self.assertIn('js/login_carousel.js', html)
+
+    def test_enlaza_al_login(self):
+        self.assertContains(self.client.get(self.url), reverse('login'))

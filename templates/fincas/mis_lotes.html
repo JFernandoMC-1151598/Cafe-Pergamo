@@ -7,94 +7,99 @@
 {% block messages %}{% endblock %}
 
 {% block content %}
-<div class="container py-5">
-    <!-- Encabezado -->
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
-        <div>
-            <h1 class="h3 fw-bold text-dark mb-1">Mis Lotes</h1>
-            <p class="text-muted mb-0">Lotes de café registrados a partir de tus cosechas.</p>
-        </div>
-        <div class="d-flex gap-2">
-            <!-- HU-27 / SCRUM-304: Menú de Exportación de Reportes -->
-            {% if rol_actual|tiene_permiso:"reportes.generar" %}
-            <div class="dropdown">
-                <button class="btn btn-outline-success px-3 fw-semibold dropdown-toggle d-flex align-items-center" 
-                        type="button" 
-                        id="dropdownExportarLotes" 
-                        data-bs-toggle="dropdown" 
-                        aria-expanded="false"
-                        aria-label="Exportar reporte de mis lotes">
-                    <i class="bi bi-download me-1"></i> Exportar
-                </button>
-                <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0 rounded-3 py-2" aria-labelledby="dropdownExportarLotes">
-                    <li>
-                        <h6 class="dropdown-header text-uppercase small fw-bold text-muted">
-                            <i class="bi bi-file-earmark-text me-1"></i> Reportes de Lotes
-                        </h6>
-                    </li>
-                    <li>
-                        <a class="dropdown-item d-flex align-items-center py-2" 
-                           id="btnExportarExcel"
-                           href="{% url 'exportar_lotes_excel' %}{% if request.GET %}?{{ request.GET.urlencode }}{% elif finca_id_filtro %}?finca={{ finca_id_filtro }}{% endif %}">
-                            <i class="bi bi-file-earmark-excel-fill text-success fs-5 me-2"></i>
-                            <div>
-                                <div class="fw-semibold">Descargar en Excel</div>
-                                <small class="text-muted">Hoja de cálculo (.xlsx)</small>
-                            </div>
-                        </a>
-                    </li>
-                    <li><hr class="dropdown-divider"></li>
-                    <li>
-                        <a class="dropdown-item d-flex align-items-center py-2" 
-                           id="btnExportarPdf"
-                           href="{% url 'exportar_lotes_pdf' %}{% if request.GET %}?{{ request.GET.urlencode }}{% elif finca_id_filtro %}?finca={{ finca_id_filtro }}{% endif %}" 
-                           target="_blank">
-                            <i class="bi bi-file-earmark-pdf-fill text-danger fs-5 me-2"></i>
-                            <div>
-                                <div class="fw-semibold">Descargar en PDF</div>
-                                <small class="text-muted">Documento imprimible (.pdf)</small>
-                            </div>
-                        </a>
-                    </li>
-                </ul>
+<!-- Encabezado -->
+<section class="pg-hero">
+    <div class="container">
+        <div class="pg-hero-fila">
+            <div>
+                <span class="pg-eyebrow"><i class="bi bi-box-seam-fill"></i> Mi producción</span>
+                <h1 class="pg-hero-titulo">Mis Lotes</h1>
+                <p class="pg-hero-texto">Lotes de café registrados a partir de tus cosechas.</p>
             </div>
-            {% endif %}
-
-            <!-- HU22-ST1 (SCRUM-260): mecanismo de notificacion in-app -- aqui es donde
-                 el productor ve quien manifesto interes en sus lotes. -->
-            <a href="{% url 'mis_manifestaciones_interes' %}" class="btn btn-outline-pergamo px-4 fw-semibold position-relative">
-                <i class="bi bi-bell me-1"></i> Interesados
-                {% if total_interes_sin_ver %}
-                <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger">
-                    {{ total_interes_sin_ver }}
-                    <span class="visually-hidden">manifestaciones de interés sin ver</span>
-                </span>
+            <div class="pg-hero-acciones">
+                <!-- HU-27 / SCRUM-304: Menú de Exportación de Reportes -->
+                {% if rol_actual|tiene_permiso:"reportes.generar" %}
+                <div class="dropdown">
+                    <button class="btn btn-outline-light rounded-pill px-3 fw-semibold dropdown-toggle d-flex align-items-center" 
+                            type="button" 
+                            id="dropdownExportarLotes" 
+                            data-bs-toggle="dropdown" 
+                            aria-expanded="false"
+                            aria-label="Exportar reporte de mis lotes">
+                        <i class="bi bi-download me-1"></i> Exportar
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0 rounded-3 py-2" aria-labelledby="dropdownExportarLotes">
+                        <li>
+                            <h6 class="dropdown-header text-uppercase small fw-bold text-muted">
+                                <i class="bi bi-file-earmark-text me-1"></i> Reportes de Lotes
+                            </h6>
+                        </li>
+                        <li>
+                            <a class="dropdown-item d-flex align-items-center py-2" 
+                               id="btnExportarExcel"
+                               href="{% url 'exportar_lotes_excel' %}{% if request.GET %}?{{ request.GET.urlencode }}{% elif finca_id_filtro %}?finca={{ finca_id_filtro }}{% endif %}">
+                                <i class="bi bi-file-earmark-excel-fill text-success fs-5 me-2"></i>
+                                <div>
+                                    <div class="fw-semibold">Descargar en Excel</div>
+                                    <small class="text-muted">Hoja de cálculo (.xlsx)</small>
+                                </div>
+                            </a>
+                        </li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li>
+                            <a class="dropdown-item d-flex align-items-center py-2" 
+                               id="btnExportarPdf"
+                               href="{% url 'exportar_lotes_pdf' %}{% if request.GET %}?{{ request.GET.urlencode }}{% elif finca_id_filtro %}?finca={{ finca_id_filtro }}{% endif %}" 
+                               target="_blank">
+                                <i class="bi bi-file-earmark-pdf-fill text-danger fs-5 me-2"></i>
+                                <div>
+                                    <div class="fw-semibold">Descargar en PDF</div>
+                                    <small class="text-muted">Documento imprimible (.pdf)</small>
+                                </div>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
                 {% endif %}
-            </a>
-            <a href="{% url 'lote_registro' %}" class="btn btn-primary bg-primary px-4 fw-semibold">
-                <i class="bi bi-plus-circle me-1"></i> Registrar Lote
-            </a>
+
+                <!-- HU22-ST1 (SCRUM-260): mecanismo de notificacion in-app -- aqui es donde
+                     el productor ve quien manifesto interes en sus lotes. -->
+                <a href="{% url 'mis_manifestaciones_interes' %}" class="btn btn-outline-light rounded-pill px-4 fw-semibold position-relative">
+                    <i class="bi bi-bell me-1"></i> Interesados
+                    {% if total_interes_sin_ver %}
+                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger">
+                        {{ total_interes_sin_ver }}
+                        <span class="visually-hidden">manifestaciones de interés sin ver</span>
+                    </span>
+                    {% endif %}
+                </a>
+                <a href="{% url 'lote_registro' %}" class="btn pg-boton-claro">
+                    <i class="bi bi-plus-circle me-1"></i> Registrar Lote
+                </a>
+            </div>
         </div>
     </div>
+</section>
 
+<div class="container pg-main">
     {% if messages %}
+    <div class="pg-flotante pg-espacio">
         {% for message in messages %}
-            <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-            </div>
+        <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm" role="alert">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
         {% endfor %}
+    </div>
     {% endif %}
 
     <!-- Filtro por finca -->
     {% if fincas %}
-    <div class="card border-0 shadow-sm rounded-4 mb-4">
-        <div class="card-body p-3">
-            <form method="GET" action="" class="d-flex flex-wrap align-items-center gap-2">
-                <label for="id_finca_filtro" class="form-label fw-semibold text-dark mb-0 me-1">
-                    <i class="bi bi-funnel me-1"></i>Filtrar por finca
-                </label>
-                <select name="finca" id="id_finca_filtro" class="form-select form-select-sm" style="max-width: 280px;">
+    <div class="pg-card pg-filtros pg-espacio{% if not messages %} pg-flotante{% endif %}">
+        <form method="GET" action="" class="pg-card-cuerpo row g-3 align-items-end">
+            <div class="col-12 col-md-5">
+                <label for="id_finca_filtro" class="pg-label"><i class="bi bi-funnel me-1"></i>Filtrar por finca</label>
+                <select name="finca" id="id_finca_filtro" class="form-select">
                     <option value="">Todas mis fincas</option>
                     {% for finca in fincas %}
                     <option value="{{ finca.pk }}" {% if finca_id_filtro == finca.pk|stringformat:"s" %}selected{% endif %}>
@@ -102,22 +107,25 @@
                     </option>
                     {% endfor %}
                 </select>
-                <button type="submit" class="btn btn-outline-pergamo btn-sm">Filtrar</button>
+            </div>
+            <div class="col-12 col-md-auto d-flex gap-2">
+                <button type="submit" class="btn btn-pergamo px-4">Filtrar</button>
                 {% if finca_id_filtro %}
-                <a href="{% url 'mis_lotes' %}" class="btn btn-outline-secondary btn-sm">
+                <a href="{% url 'mis_lotes' %}" class="btn btn-outline-pergamo">
                     <i class="bi bi-x-circle me-1"></i>Quitar filtro
                 </a>
                 {% endif %}
-            </form>
-        </div>
+            </div>
+        </form>
     </div>
     {% endif %}
 
     {% if lotes_info %}
+    <div class="pg-card">
     <div class="table-responsive">
-        <table class="table table-hover align-middle border rounded-4 overflow-hidden bg-white shadow-sm">
-            <thead class="table-light">
-                <tr class="small text-muted">
+        <table class="table pg-tabla pg-tabla-compacta align-middle">
+            <thead>
+                <tr>
                     <th>Código</th>
                     <th>Finca y Variedad</th>
                     <th>Proceso y Calidad</th>
@@ -222,7 +230,7 @@
                                 <i class="bi bi-chat-dots-fill me-1"></i>Negociado
                             </span>
                         {% elif lote.estado_comercial == 'VENDIDO' %}
-                            <span class="badge bg-primary text-white px-2 py-1">
+                            <span class="pg-pill pg-pill-ok">
                                 <i class="bi bi-cart-check-fill me-1"></i>Vendido
                             </span>
                         {% else %}
@@ -255,7 +263,7 @@
                     </td>
                     <td class="text-end">
                         <!-- HU-17: Ficha Digital Consolidada -->
-                        <div class="btn-group mb-1">
+                        <div class="pg-acciones mb-1">
                             <a href="{% url 'lote_ficha_digital_web' lote.codigo %}" class="btn btn-outline-pergamo btn-sm" target="_blank" title="Ver Ficha Digital Consolidada">
                                 <i class="bi bi-file-earmark-text me-1"></i>Ficha
                             </a>
@@ -266,7 +274,7 @@
                             <a href="{% url 'lote_detalle' lote.id %}" class="btn btn-outline-secondary btn-sm" title="Ver historial de beneficio">
                                 <i class="bi bi-clock-history me-1"></i>Historial
                             </a>
-                            <a href="{% url 'lote_detalle' lote.id %}#historial-comercial" class="btn btn-outline-primary btn-sm" title="Ver historial comercial del lote">
+                            <a href="{% url 'lote_detalle' lote.id %}#historial-comercial" class="btn btn-outline-pergamo btn-sm" title="Ver historial comercial del lote">
                                 <i class="bi bi-cash-stack me-1"></i>Comercial
                             </a>
                             <!-- Un solo botón: cambia el estado del lote y, si pasa a "En Beneficio", registra la etapa -->
@@ -283,7 +291,7 @@
                             </button>
                         </div>
                         {% if lote.publicado_en_catalogo %}
-                            <div class="btn-group">
+                            <div class="pg-acciones">
                                 <a href="{% url 'catalogo' %}" class="btn btn-outline-success btn-sm" title="Ver en vitrina comercial">
                                     <i class="bi bi-shop"></i>
                                 </a>
@@ -293,7 +301,7 @@
                             </div>
                         {% else %}
                             {% if item.puede_publicar %}
-                                <button type="button" class="btn btn-primary btn-sm bg-primary fw-semibold" data-bs-toggle="modal" data-bs-target="#modalPublicar{{ lote.id }}">
+                                <button type="button" class="btn btn-pergamo btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#modalPublicar{{ lote.id }}">
                                     <i class="bi bi-cloud-upload me-1"></i>Publicar
                                 </button>
                             {% else %}
@@ -389,7 +397,7 @@
                                 {% csrf_token %}
                                 <div class="modal-header border-0 pb-0">
                                     <h5 class="modal-title fw-bold text-dark" id="modalPublicarLabel{{ lote.id }}">
-                                        <i class="bi bi-cloud-upload text-primary me-2"></i>Publicar Lote {{ lote.codigo }}
+                                        <i class="bi bi-cloud-upload text-pergamo me-2"></i>Publicar Lote {{ lote.codigo }}
                                     </h5>
                                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
@@ -434,7 +442,7 @@
                                 </div>
                                 <div class="modal-footer border-0 pt-0">
                                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
-                                    <button type="submit" class="btn btn-primary btn-sm bg-primary fw-semibold px-3">
+                                    <button type="submit" class="btn btn-pergamo btn-sm fw-semibold px-3">
                                         <i class="bi bi-check2-circle me-1"></i>Confirmar Publicación
                                     </button>
                                 </div>
@@ -461,9 +469,19 @@
                                 </div>
                                 <h6 class="fw-bold small text-dark mb-2">Información pendiente por completar:</h6>
                                 <ul class="list-group list-group-flush small mb-3">
-                                    {% for err in item.errores_publicacion %}
+                                    {% for alerta in item.alerta_trazabilidad.alertas %}
                                     <li class="list-group-item px-0 py-2 text-danger">
-                                        <i class="bi bi-x-circle-fill me-2"></i>{{ err }}
+                                        <div class="d-flex align-items-start justify-content-between gap-3">
+                                            <div>
+                                                <i class="bi bi-x-circle-fill me-2"></i>
+                                                <span class="fw-semibold">{{ alerta.seccion }}:</span>
+                                                {{ alerta.mensaje }}
+                                            </div>
+                                            <a href="{{ alerta.enlace_captura }}" class="btn btn-outline-danger btn-sm text-nowrap flex-shrink-0">
+                                                Completar
+                                                <i class="bi bi-arrow-right ms-1"></i>
+                                            </a>
+                                        </div>
                                     </li>
                                     {% endfor %}
                                 </ul>
@@ -521,7 +539,7 @@
                         <div class="modal-content rounded-4 border-0 shadow">
                             <div class="modal-header border-0 pb-0">
                                 <h5 class="modal-title fw-bold text-dark" id="modalQRLoteLabel{{ lote.id }}">
-                                    <i class="bi bi-qr-code text-primary me-2"></i>Código QR — Lote {{ lote.codigo }}
+                                    <i class="bi bi-qr-code text-pergamo me-2"></i>Código QR — Lote {{ lote.codigo }}
                                 </h5>
                                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                             </div>
@@ -578,13 +596,13 @@
                                             {% endif %}
                                         </form>
 
-                                        <a href="{% url 'trazabilidad_qr_web' item.codigo_qr.identificador %}" target="_blank" class="btn btn-primary btn-sm bg-primary rounded-pill px-3 fw-semibold">
+                                        <a href="{% url 'trazabilidad_qr_web' item.codigo_qr.identificador %}" target="_blank" class="btn btn-pergamo btn-sm rounded-pill px-3 fw-semibold">
                                             <i class="bi bi-box-arrow-up-right me-1"></i>Probar Escaneo
                                         </a>
                                     </div>
                                     <div class="d-flex justify-content-center gap-2 flex-wrap border-top pt-2">
                                         <!-- HU18-ST7 / SCRUM-180: Descarga e Impresión -->
-                                        <a href="{% url 'lote_qr_descargar' lote.pk %}" class="btn btn-outline-primary btn-sm rounded-pill px-3" title="Descargar imagen PNG del código QR">
+                                        <a href="{% url 'lote_qr_descargar' lote.pk %}" class="btn btn-outline-pergamo btn-sm rounded-pill px-3" title="Descargar imagen PNG del código QR">
                                             <i class="bi bi-download me-1"></i>Descargar PNG
                                         </a>
                                         <a href="{% url 'lote_qr_imprimir' lote.pk %}" target="_blank" class="btn btn-outline-dark btn-sm rounded-pill px-3" title="Imprimir etiqueta para sacos de café">
@@ -610,19 +628,20 @@
             </tbody>
         </table>
     </div>
+    </div>
     {% else %}
     <!-- Estado vacío -->
-    <div class="card border-0 shadow-sm rounded-4">
-        <div class="card-body p-5 text-center">
-            <i class="bi bi-box-seam fs-1 text-muted mb-3 d-block"></i>
+    <div class="pg-card">
+        <div class="pg-vacio">
+            <span class="pg-vacio-icono"><i class="bi bi-box-seam"></i></span>
             {% if finca_seleccionada %}
-            <h5 class="fw-bold text-dark">"{{ finca_seleccionada.nombre }}" todavía no tiene lotes registrados</h5>
-            <p class="text-muted mb-4">Prueba quitando el filtro, o registra un lote a partir de una cosecha de esta finca.</p>
+            <h3>"{{ finca_seleccionada.nombre }}" todavía no tiene lotes registrados</h3>
+            <p>Prueba quitando el filtro, o registra un lote a partir de una cosecha de esta finca.</p>
             {% else %}
-            <h5 class="fw-bold text-dark">Todavía no tienes lotes registrados</h5>
-            <p class="text-muted mb-4">Registra una cosecha y luego un lote a partir de ella para verlo aquí.</p>
+            <h3>Todavía no tienes lotes registrados</h3>
+            <p>Registra una cosecha y luego un lote a partir de ella para verlo aquí.</p>
             {% endif %}
-            <a href="{% url 'lote_registro' %}" class="btn btn-primary bg-primary px-4 fw-semibold">
+            <a href="{% url 'lote_registro' %}" class="btn btn-pergamo px-4 fw-semibold">
                 <i class="bi bi-plus-circle me-1"></i> Registrar Lote
             </a>
         </div>
