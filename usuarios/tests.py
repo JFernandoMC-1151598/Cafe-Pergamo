@@ -328,8 +328,12 @@ class AccountLockoutSecurityTests(TestCase):
             last_name="Segura"
         )
 
-    def test_failed_attempt_increments_counter(self):
+    @patch("usuarios.views.get_supabase_client")
+    def test_failed_attempt_increments_counter(self, mock_get_client):
         """1. Prueba que incrementa el contador ante cada contraseña errónea (RN03)."""
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthApiError(
+            "Invalid login credentials", 400, "invalid_credentials"
+        )
         # Realizar 3 intentos con contraseña errónea
         for i in range(1, 4):
             response = self.client.post(
@@ -345,8 +349,12 @@ class AccountLockoutSecurityTests(TestCase):
             self.assertFalse(registro.is_locked)
             self.assertIsNone(registro.locked_until)
 
-    def test_account_lockout_on_consecutive_failures(self):
+    @patch("usuarios.views.get_supabase_client")
+    def test_account_lockout_on_consecutive_failures(self, mock_get_client):
         """2. Prueba que bloquea el acceso tras alcanzar el límite y rechaza el intento N+1 (EX-3)."""
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthApiError(
+            "Invalid login credentials", 400, "invalid_credentials"
+        )
         # Ejecutar 5 intentos fallidos consecutivos (límite configurado = 5)
         for i in range(1, 6):
             response = self.client.post(
@@ -419,8 +427,12 @@ class AccountLockoutSecurityTests(TestCase):
         self.assertIsNone(registro.locked_until)
         self.assertFalse(registro.is_locked)
 
-    def test_generic_error_response_prevents_enumeration_rnf07(self):
+    @patch("usuarios.views.get_supabase_client")
+    def test_generic_error_response_prevents_enumeration_rnf07(self, mock_get_client):
         """4. Prueba que valida la respuesta de error genérica uniforme para prevenir enumeración (RNF07)."""
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthApiError(
+            "Invalid login credentials", 400, "invalid_credentials"
+        )
         # Caso A: Usuario existente con contraseña incorrecta
         res_existente = self.client.post(
             self.api_login_url,
@@ -442,6 +454,20 @@ class AccountLockoutSecurityTests(TestCase):
         # Ambos mensajes de error deben ser idénticos
         self.assertEqual(err_existente, err_inexistente)
         self.assertIn("incorrectos", err_existente)
+
+    @patch("usuarios.views.get_supabase_client")
+    def test_supabase_unknown_error_returns_503(self, mock_get_client):
+        """Si Supabase responde un error de transporte inesperado (AuthUnknownError), retorna 503."""
+        from supabase_auth.errors import AuthUnknownError
+        mock_get_client.return_value.auth.sign_in_with_password.side_effect = AuthUnknownError(
+            "403 Forbidden", ValueError("proxy")
+        )
+        res = self.client.post(
+            self.api_login_url,
+            data=json.dumps({"email": self.email, "password": self.password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 503)
 
     def test_jwt_endpoint_account_lockout(self):
         """5. Prueba que el endpoint de tokens JWT (/api/auth/token/) bloquea el acceso tras 5 fallos."""

@@ -2869,14 +2869,33 @@ def api_detalle_venta_view(request, codigo_comprobante):
     Endpoint REST para consultar el detalle de una venta formal por su código de comprobante.
     GET /api/v1/ventas/<codigo_comprobante>/ o /fincas/api/v1/ventas/<codigo_comprobante>/
     """
+    usuario_id = _resolver_productor_id(request)
+    user_autenticado = bool(usuario_id or (request.user and request.user.is_authenticated))
+    if not user_autenticado:
+        return Response(
+            {"error": "Debe autenticarse para consultar el comprobante de venta."},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
     try:
         venta = obtener_venta_lote(codigo_comprobante=codigo_comprobante)
-        return Response(VentaLoteSerializer(venta).data, status=status.HTTP_200_OK)
     except ValidationError:
         return Response(
             {"error": "Comprobante de venta no encontrado."},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+    rol_actual = _resolver_rol_usuario_request(request)
+    es_gestor = rol_actual in ("ADMINISTRADOR", "ASOCIACION")
+    es_productor_dueno = usuario_id is not None and str(venta.lote.cosecha.finca.productor_id) == str(usuario_id)
+    es_comprador = usuario_id is not None and str(venta.comprador_id) == str(usuario_id)
+    if not (es_gestor or es_productor_dueno or es_comprador):
+        return Response(
+            {"error": "No tiene autorización para consultar este comprobante de venta."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    return Response(VentaLoteSerializer(venta).data, status=status.HTTP_200_OK)
 
 
 # ==============================================================================
