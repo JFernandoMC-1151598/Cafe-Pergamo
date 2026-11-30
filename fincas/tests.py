@@ -12422,9 +12422,40 @@ class TestScrum276EndpointApiVentas(TestCase):
         """
         GET /api/v1/ventas/<comprobante>/ responde 404 si el comprobante no existe.
         """
+        self._autenticar_productor()
         url_detalle = reverse("api_v1_venta_detalle", kwargs={"codigo_comprobante": "VTA-INEXISTENTE-999"})
         resp = self.client.get(url_detalle)
         self.assertEqual(resp.status_code, 404)
+
+    def test_api_consultar_detalle_venta_sin_autenticacion_401_y_ajeno_403(self):
+        """
+        GET /api/v1/ventas/<comprobante>/ exige autenticación (401) y pertenencia o rol gestor (403).
+        """
+        self._autenticar_productor()
+        post_resp = self.client.post(
+            self.url_crear_venta,
+            data={"negociacion_id": self.negociacion_aceptada.pk},
+            content_type="application/json",
+        )
+        self.assertEqual(post_resp.status_code, 201)
+        comprobante = post_resp.data["venta"]["codigo_comprobante"]
+        url_detalle = reverse("api_v1_venta_detalle", kwargs={"codigo_comprobante": comprobante})
+
+        # Anónimo -> 401
+        self.client.logout()
+        resp_anon = self.client.get(url_detalle)
+        self.assertEqual(resp_anon.status_code, 401)
+
+        # Otro productor ajeno -> 403
+        self._autenticar_productor(productor_id=self.otro_productor_id)
+        resp_ajeno = self.client.get(url_detalle)
+        self.assertEqual(resp_ajeno.status_code, 403)
+
+        # Comprador de la venta -> 200
+        self._autenticar_comprador()
+        resp_comprador = self.client.get(url_detalle)
+        self.assertEqual(resp_comprador.status_code, 200)
+        self.assertEqual(resp_comprador.data["codigo_comprobante"], comprobante)
 
 
 
@@ -15709,3 +15740,61 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
         self.assertIn("window.print()", content)
         self.assertIn("@media print", content)
         self.assertIn("Exportar / Imprimir", content)
+
+    def test_cp_hu26_09_alineacion_metricas_y_ranking_mas_de_15_fincas(self):
+        """Verifica total_cosechas, volumen_disponible_kg, SCA regional, embudo/select en HTML y top_fincas > 15."""
+        from fincas.services import obtener_metricas_dashboard
+
+        # Negociación aceptada para verificar embudo en vista productor
+        NegociacionLote.objects.create(
+            lote=self.lote_1,
+            comprador_id=self.comprador,
+            cantidad_kg=Decimal("100.00"),
+            precio_propuesto_por_kg=Decimal("20000.00"),
+            estado=NegociacionLote.EstadoNegociacion.SOLICITADA,
+        )
+
+        # Crear 16 fincas adicionales más recientes con menor volumen (50 kg c/u);
+        # Finca La Alborada (1200 kg) es la más antigua y debe seguir primera en top_fincas.
+        for idx in range(16):
+            f_extra = Finca.objects.create(
+                nombre=f"Finca Reciente {idx}",
+                productor_id=self.productor_1,
+                municipio=self.mun_toledo,
+                activo=True,
+            )
+            c_extra = Cosecha.objects.create(
+                finca=f_extra,
+                variedad=self.var_caturra,
+                fecha_cosecha=date(2026, 11, 20),
+                cantidad_total=Decimal("50.00"),
+                cantidad_disponible=Decimal("0.00"),
+                activo=True,
+            )
+            Lote.objects.create(
+                cosecha=c_extra,
+                codigo=f"LOT-EXTRA-{idx:02d}",
+                cantidad=Decimal("50.00"),
+                publicado_en_catalogo=True,
+                estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+            )
+
+        metricas = obtener_metricas_dashboard(rol_override="ASOCIACION")
+        self.assertEqual(metricas["resumen_general"]["total_cosechas"], 18)
+        self.assertEqual(metricas["top_fincas"][0]["nombre"], "Finca La Alborada ST6")
+        self.assertEqual(metricas["top_fincas"][0]["volumen_producido_kg"], 1200.0)
+
+        var_caturra = metricas["volumen_por_variedad"][0]
+        self.assertEqual(var_caturra["volumen_disponible_kg"], 2800.0)
+
+        regional_por_mun = {r["municipio"]: r for r in metricas["distribucion_regional"]}
+        self.assertEqual(regional_por_mun["Toledo"]["puntaje_sca_promedio"], 89.0)
+        self.assertEqual(regional_por_mun["Labateca"]["puntaje_sca_promedio"], 0.0)
+
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_1)
+        resp = self.client.get(self.url_dashboard_web)
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn('<option value="DISPONIBLE"', html)
+        self.assertIn('<span class="h4 fw-bold pg-texto-marca" id="embudoSolicitadas">1</span>', html)
+        self.assertIn('<span id="kpiTotalCosechas">17</span>', html)
