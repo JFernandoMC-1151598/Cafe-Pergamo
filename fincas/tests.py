@@ -12194,6 +12194,39 @@ class TestScrum276EndpointApiVentas(TestCase):
     y GET /api/v1/ventas/<codigo_comprobante>/ (HU-24 / SCRUM-276 / HU24-ST3).
     """
 
+    @classmethod
+    def setUpTestData(cls):
+        cls.productor_id = uuid.uuid4()
+        cls.comprador_id = uuid.uuid4()
+        cls.otro_productor_id = uuid.uuid4()
+        cls.url_crear_venta = reverse("api_v1_venta_crear")
+
+        cls.municipio = Municipio.objects.filter(
+            nombre="Toledo", departamento="Norte de Santander"
+        ).first() or Municipio.objects.create(
+            codigo="MUN-TOLEDO-HU24-API",
+            nombre="Toledo",
+            departamento="Norte de Santander",
+            activo=True,
+        )
+        cls.finca = Finca.objects.create(
+            nombre="Finca API Ventas",
+            productor_id=cls.productor_id,
+            municipio=cls.municipio,
+            vereda="Vereda Central",
+            activo=True,
+        )
+        cls.variedad = VariedadCafe.objects.create(
+            nombre="Castillo API Venta",
+            especie=VariedadCafe.Especie.ARABICA,
+            activo=True,
+        )
+        cls.proceso = ProcesoBeneficio.objects.create(
+            codigo="LAV_API_VTA",
+            nombre="Lavado API Venta",
+            activo=True,
+        )
+
     def setUp(self):
         self.client = Client()
         self._parche_rbac = patch(
@@ -12201,41 +12234,6 @@ class TestScrum276EndpointApiVentas(TestCase):
         )
         self._parche_rbac.start()
         self.addCleanup(self._parche_rbac.stop)
-
-        self.productor_id = uuid.uuid4()
-        self.comprador_id = uuid.uuid4()
-        self.otro_productor_id = uuid.uuid4()
-
-        self.municipio = Municipio.objects.filter(
-            nombre="Toledo", departamento="Norte de Santander"
-        ).first()
-        if not self.municipio:
-            self.municipio = Municipio.objects.create(
-                codigo="MUN-TOLEDO-HU24-API",
-                nombre="Toledo",
-                departamento="Norte de Santander",
-                activo=True,
-            )
-
-        self.finca = Finca.objects.create(
-            nombre="Finca API Ventas",
-            productor_id=self.productor_id,
-            municipio=self.municipio,
-            vereda="Vereda Central",
-            activo=True,
-        )
-
-        self.variedad = VariedadCafe.objects.create(
-            nombre="Castillo API Venta",
-            especie=VariedadCafe.Especie.ARABICA,
-            activo=True,
-        )
-
-        self.proceso = ProcesoBeneficio.objects.create(
-            codigo="LAV_API_VTA",
-            nombre="Lavado API Venta",
-            activo=True,
-        )
 
         self.cosecha = Cosecha.objects.create(
             finca=self.finca,
@@ -12245,7 +12243,6 @@ class TestScrum276EndpointApiVentas(TestCase):
             cantidad_disponible=Decimal("1500.00"),
             activo=True,
         )
-
         self.lote = Lote.objects.create(
             codigo="LOTE-API-VTA-01",
             cosecha=self.cosecha,
@@ -12256,7 +12253,6 @@ class TestScrum276EndpointApiVentas(TestCase):
             precio_referencial=Decimal("19500.00"),
             activo=True,
         )
-
         self.negociacion_aceptada = NegociacionLote.objects.create(
             lote=self.lote,
             comprador_id=self.comprador_id,
@@ -12268,21 +12264,18 @@ class TestScrum276EndpointApiVentas(TestCase):
             observaciones="Acuerdo por 150 kg a 20.000 COP/kg.",
         )
 
-        self.url_crear_venta = reverse("api_v1_venta_crear")
+    def _autenticar_sesion(self, rol, usuario_id, correo):
+        session = self.client.session
+        session["usuario_id"] = str(usuario_id)
+        session["rol"] = rol
+        session["correo"] = correo
+        session.save()
 
     def _autenticar_productor(self, productor_id=None):
-        session = self.client.session
-        session["usuario_id"] = str(productor_id or self.productor_id)
-        session["rol"] = "PRODUCTOR"
-        session["correo"] = "productor.api@test.com"
-        session.save()
+        self._autenticar_sesion("PRODUCTOR", productor_id or self.productor_id, "productor.api@test.com")
 
     def _autenticar_comprador(self):
-        session = self.client.session
-        session["usuario_id"] = str(self.comprador_id)
-        session["rol"] = "COMPRADOR"
-        session["correo"] = "comprador.api@cafe.com"
-        session.save()
+        self._autenticar_sesion("COMPRADOR", self.comprador_id, "comprador.api@cafe.com")
 
     def test_api_registrar_venta_exitoso_201_created(self):
         """
@@ -14356,56 +14349,115 @@ class HU28ST4PruebasCompletitudTrazabilidadTests(TestCase):
 # ==============================================================================
 
 
-class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
+class _DashboardBackendTestBase(TestCase):
+    """Base compartida para suites de servicio y API del Dashboard (Fase 1 refactor HU-26)."""
+
+    @classmethod
+    def _obtener_o_crear_municipio(cls, nombre, codigo, departamento="Norte de Santander"):
+        return Municipio.objects.filter(
+            nombre=nombre, departamento=departamento
+        ).first() or Municipio.objects.create(
+            codigo=codigo,
+            nombre=nombre,
+            departamento=departamento,
+            activo=True,
+        )
+
+    @classmethod
+    def _crear_escenario_lote(
+        cls,
+        *,
+        productor_id,
+        municipio,
+        variedad,
+        nombre_finca,
+        codigo_lote,
+        cantidad_kg,
+        fecha_cosecha=date(2026, 11, 1),
+        cantidad_total_cosecha=None,
+        cantidad_disponible_cosecha=Decimal("0.00"),
+        latitud=None,
+        longitud=None,
+        proceso=None,
+        publicado=True,
+        estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+    ):
+        """Crea finca, cosecha y lote en un único punto reutilizable."""
+        finca = Finca.objects.create(
+            nombre=nombre_finca,
+            productor_id=productor_id,
+            municipio=municipio,
+            latitud=latitud,
+            longitud=longitud,
+            activo=True,
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca,
+            variedad=variedad,
+            fecha_cosecha=fecha_cosecha,
+            cantidad_total=cantidad_total_cosecha or cantidad_kg,
+            cantidad_disponible=cantidad_disponible_cosecha,
+            activo=True,
+        )
+        lote = Lote.objects.create(
+            cosecha=cosecha,
+            codigo=codigo_lote,
+            cantidad=cantidad_kg,
+            proceso_beneficio=proceso,
+            publicado_en_catalogo=publicado,
+            estado_comercial=estado_comercial,
+        )
+        return finca, cosecha, lote
+
+    def _autenticar_rol(self, usuario_id, rol="PRODUCTOR"):
+        session = self.client.session
+        session["usuario_id"] = str(usuario_id)
+        session["rol"] = rol
+        session["correo"] = f"{rol.lower()}@cafepergamo.com"
+        session.save()
+
+    @staticmethod
+    def obtener_metricas_dashboard(*args, **kwargs):
+        from fincas.services import obtener_metricas_dashboard as _fn
+        return _fn(*args, **kwargs)
+
+    @staticmethod
+    def obtener_indicadores_dashboard(*args, **kwargs):
+        from fincas.services import obtener_indicadores_dashboard as _fn
+        return _fn(*args, **kwargs)
+
+    @staticmethod
+    def obtener_opciones_filtro_dashboard(*args, **kwargs):
+        from fincas.services import obtener_opciones_filtro_dashboard as _fn
+        return _fn(*args, **kwargs)
+
+    @staticmethod
+    def registrar_venta_lote(*args, **kwargs):
+        from fincas.services import registrar_venta_lote as _fn
+        return _fn(*args, **kwargs)
+
+
+class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(_DashboardBackendTestBase):
     """
     Suite de Pruebas Automatizadas para HU-26 / SCRUM-235 / HU26-ST2 (SCRUM-286).
     Certifica la definición formal, fórmulas matemáticas, estructura del DTO analítico,
     aislamiento RBAC y filtros para indicadores de trazabilidad y comercialización.
     """
 
-    def setUp(self):
-        from fincas.services import (
-            obtener_metricas_dashboard,
-            obtener_indicadores_dashboard,
-            registrar_venta_lote,
-        )
-        self.obtener_metricas_dashboard = staticmethod(obtener_metricas_dashboard)
-        self.obtener_indicadores_dashboard = staticmethod(obtener_indicadores_dashboard)
-        self.registrar_venta_lote = staticmethod(registrar_venta_lote)
+    @classmethod
+    def setUpTestData(cls):
+        cls.productor_a_id = uuid.uuid4()
+        cls.productor_b_id = uuid.uuid4()
+        cls.comprador_id = uuid.uuid4()
 
-        self.productor_a_id = uuid.uuid4()
-        self.productor_b_id = uuid.uuid4()
-        self.comprador_id = uuid.uuid4()
-
-        self.muni_toledo = Municipio.objects.filter(
-            nombre="Toledo", departamento="Norte de Santander"
-        ).first()
-        if not self.muni_toledo:
-            self.muni_toledo = Municipio.objects.create(
-                codigo="MUN-TOLEDO-ST2",
-                nombre="Toledo",
-                departamento="Norte de Santander",
-                activo=True,
-            )
-
-        self.muni_pamplona = Municipio.objects.filter(
-            nombre="Pamplona", departamento="Norte de Santander"
-        ).first()
-        if not self.muni_pamplona:
-            self.muni_pamplona = Municipio.objects.create(
-                codigo="MUN-PAMPLONA-ST2",
-                nombre="Pamplona",
-                departamento="Norte de Santander",
-                activo=True,
-            )
-
-        self.variedad = VariedadCafe.objects.create(
+        cls.muni_toledo = cls._obtener_o_crear_municipio("Toledo", "MUN-TOLEDO-ST2")
+        cls.muni_pamplona = cls._obtener_o_crear_municipio("Pamplona", "MUN-PAMPLONA-ST2")
+        cls.variedad = VariedadCafe.objects.create(
             nombre="Castillo ST2",
             especie=VariedadCafe.Especie.ARABICA,
             activo=True,
         )
-
-        self.proceso = ProcesoBeneficio.objects.create(
+        cls.proceso = ProcesoBeneficio.objects.create(
             codigo="LAV_ST2",
             nombre="Lavado ST2",
             activo=True,
@@ -14455,36 +14507,29 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
         Valida que el cálculo de completitud de trazabilidad, distribución de etapas
         y promedio SCA sea exacto cuando se registran etapas y calidad de café.
         """
-        finca = Finca.objects.create(
-            nombre="Finca La Trazabilidad",
+        _, _, lote = self._crear_escenario_lote(
             productor_id=self.productor_a_id,
             municipio=self.muni_toledo,
+            variedad=self.variedad,
+            nombre_finca="Finca La Trazabilidad",
+            codigo_lote="LOTE-TRAZ-ST2-01",
+            cantidad_kg=Decimal("500.00"),
+            fecha_cosecha=date(2026, 10, 15),
+            cantidad_total_cosecha=Decimal("800.00"),
+            cantidad_disponible_cosecha=Decimal("300.00"),
             latitud=Decimal("7.3100"),
             longitud=Decimal("-72.4800"),
-            activo=True,
-        )
-        cosecha = Cosecha.objects.create(
-            finca=finca,
-            variedad=self.variedad,
-            fecha_cosecha=date(2026, 10, 15),
-            cantidad_total=Decimal("800.00"),
-            cantidad_disponible=Decimal("300.00"),
-            activo=True,
-        )
-        lote = Lote.objects.create(
-            cosecha=cosecha,
-            codigo="LOTE-TRAZ-ST2-01",
-            cantidad=Decimal("500.00"),
-            proceso_beneficio=self.proceso,
-            publicado_en_catalogo=True,
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+            proceso=self.proceso,
         )
 
         # Registrar las 4 etapas de beneficio
-        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.DESPULPADO, fecha=date(2026, 10, 16), activo=True)
-        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.FERMENTACION, fecha=date(2026, 10, 17), activo=True)
-        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.LAVADO, fecha=date(2026, 10, 18), activo=True)
-        EtapaBeneficio.objects.create(lote=lote, etapa=EtapaBeneficio.TipoEtapa.SECADO, fecha=date(2026, 10, 19), activo=True)
+        for idx, tipo in enumerate((
+            EtapaBeneficio.TipoEtapa.DESPULPADO,
+            EtapaBeneficio.TipoEtapa.FERMENTACION,
+            EtapaBeneficio.TipoEtapa.LAVADO,
+            EtapaBeneficio.TipoEtapa.SECADO,
+        ), start=16):
+            EtapaBeneficio.objects.create(lote=lote, etapa=tipo, fecha=date(2026, 10, idx), activo=True)
 
         # Registrar calidad física y sensorial con 87.50 SCA
         CaracteristicasCalidad.objects.create(
@@ -14518,26 +14563,14 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
         Valida que el volumen producido, vendido, saldo de catálogo, ingresos COP
         y tasa de conversión de ventas se calculen con precisión matemática.
         """
-        finca = Finca.objects.create(
-            nombre="Finca Comercial",
+        _, _, lote = self._crear_escenario_lote(
             productor_id=self.productor_a_id,
             municipio=self.muni_toledo,
-            activo=True,
-        )
-        cosecha = Cosecha.objects.create(
-            finca=finca,
             variedad=self.variedad,
+            nombre_finca="Finca Comercial",
+            codigo_lote="LOTE-COM-ST2-01",
+            cantidad_kg=Decimal("1000.00"),
             fecha_cosecha=date(2026, 11, 1),
-            cantidad_total=Decimal("1000.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
-        )
-        lote = Lote.objects.create(
-            cosecha=cosecha,
-            codigo="LOTE-COM-ST2-01",
-            cantidad=Decimal("1000.00"),
-            publicado_en_catalogo=True,
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
         )
 
         # 2 negociaciones: 1 aceptada (250 kg a $20,000 COP) y 1 rechazada (100 kg)
@@ -14591,50 +14624,23 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
         Verifica que el rol PRODUCTOR solo acceda a las métricas de sus propias fincas,
         mientras que el rol ASOCIACION / ADMINISTRADOR consolide el panorama regional completo.
         """
-        # Finca Productor A (Toledo)
-        finca_a = Finca.objects.create(
-            nombre="Finca Productor A",
+        self._crear_escenario_lote(
             productor_id=self.productor_a_id,
             municipio=self.muni_toledo,
-            activo=True,
-        )
-        cosecha_a = Cosecha.objects.create(
-            finca=finca_a,
             variedad=self.variedad,
+            nombre_finca="Finca Productor A",
+            codigo_lote="LOTE-RBAC-A",
+            cantidad_kg=Decimal("400.00"),
             fecha_cosecha=date(2026, 11, 2),
-            cantidad_total=Decimal("400.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
         )
-        Lote.objects.create(
-            cosecha=cosecha_a,
-            codigo="LOTE-RBAC-A",
-            cantidad=Decimal("400.00"),
-            publicado_en_catalogo=True,
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
-        )
-
-        # Finca Productor B (Pamplona)
-        finca_b = Finca.objects.create(
-            nombre="Finca Productor B",
+        self._crear_escenario_lote(
             productor_id=self.productor_b_id,
             municipio=self.muni_pamplona,
-            activo=True,
-        )
-        cosecha_b = Cosecha.objects.create(
-            finca=finca_b,
             variedad=self.variedad,
+            nombre_finca="Finca Productor B",
+            codigo_lote="LOTE-RBAC-B",
+            cantidad_kg=Decimal("600.00"),
             fecha_cosecha=date(2026, 11, 3),
-            cantidad_total=Decimal("600.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
-        )
-        Lote.objects.create(
-            cosecha=cosecha_b,
-            codigo="LOTE-RBAC-B",
-            cantidad=Decimal("600.00"),
-            publicado_en_catalogo=True,
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
         )
 
         # 1. Consulta como Productor A -> Solo ve su lote y finca
@@ -14667,25 +14673,16 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
         Valida que los filtros opcionales de municipio y rango de fechas acoten
         correctamente el alcance de los indicadores generados.
         """
-        finca = Finca.objects.create(
-            nombre="Finca Filtros",
+        self._crear_escenario_lote(
             productor_id=self.productor_a_id,
             municipio=self.muni_toledo,
-            activo=True,
-        )
-        cosecha = Cosecha.objects.create(
-            finca=finca,
             variedad=self.variedad,
+            nombre_finca="Finca Filtros",
+            codigo_lote="LOTE-FILTRO-01",
+            cantidad_kg=Decimal("500.00"),
             fecha_cosecha=date(2026, 11, 10),
-            cantidad_total=Decimal("500.00"),
-            cantidad_disponible=Decimal("500.00"),
-            activo=True,
-        )
-        Lote.objects.create(
-            cosecha=cosecha,
-            codigo="LOTE-FILTRO-01",
-            cantidad=Decimal("500.00"),
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+            cantidad_disponible_cosecha=Decimal("500.00"),
+            publicado=False,
         )
 
         # Filtro con municipio donde sí hay datos
@@ -14708,7 +14705,7 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
         self.assertEqual(res1, res2)
 
 
-class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
+class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(_DashboardBackendTestBase):
     """
     Suite de Pruebas Automatizadas para HU-26 / SCRUM-288 / HU26-ST3.
     Certifica las consultas de agregación ORM optimizadas (desglose por variedad,
@@ -14716,43 +14713,20 @@ class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
     y el servicio de opciones de filtro.
     """
 
-    def setUp(self):
-        from fincas.services import (
-            obtener_metricas_dashboard,
-            obtener_opciones_filtro_dashboard,
-            registrar_venta_lote,
-        )
-        self.obtener_metricas_dashboard = staticmethod(obtener_metricas_dashboard)
-        self.obtener_opciones_filtro_dashboard = staticmethod(obtener_opciones_filtro_dashboard)
-        self.registrar_venta_lote = staticmethod(registrar_venta_lote)
+    @classmethod
+    def setUpTestData(cls):
+        cls.productor_1_id = uuid.uuid4()
+        cls.productor_2_id = uuid.uuid4()
+        cls.comprador_id = uuid.uuid4()
 
-        self.productor_1_id = uuid.uuid4()
-        self.productor_2_id = uuid.uuid4()
-        self.comprador_id = uuid.uuid4()
-
-        self.muni_toledo = Municipio.objects.filter(
-            nombre="Toledo", departamento="Norte de Santander"
-        ).first() or Municipio.objects.create(
-            codigo="MUN-TOL-ST3",
-            nombre="Toledo",
-            departamento="Norte de Santander",
-            activo=True,
-        )
-        self.muni_arboledas = Municipio.objects.filter(
-            nombre="Arboledas", departamento="Norte de Santander"
-        ).first() or Municipio.objects.create(
-            codigo="MUN-ARB-ST3",
-            nombre="Arboledas",
-            departamento="Norte de Santander",
-            activo=True,
-        )
-
-        self.var_castillo = VariedadCafe.objects.create(
+        cls.muni_toledo = cls._obtener_o_crear_municipio("Toledo", "MUN-TOL-ST3")
+        cls.muni_arboledas = cls._obtener_o_crear_municipio("Arboledas", "MUN-ARB-ST3")
+        cls.var_castillo = VariedadCafe.objects.create(
             nombre="Castillo ST3",
             especie=VariedadCafe.Especie.ARABICA,
             activo=True,
         )
-        self.var_caturra = VariedadCafe.objects.create(
+        cls.var_caturra = VariedadCafe.objects.create(
             nombre="Caturra ST3",
             especie=VariedadCafe.Especie.ARABICA,
             activo=True,
@@ -14888,46 +14862,25 @@ class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
         Valida que un rol Asociación/Admin pueda filtrar métricas acotadas
         a un caficultor específico mediante `productor_id`.
         """
-        f1 = Finca.objects.create(
-            nombre="Finca Productor 1",
+        self._crear_escenario_lote(
             productor_id=self.productor_1_id,
             municipio=self.muni_toledo,
-            activo=True,
-        )
-        c1 = Cosecha.objects.create(
-            finca=f1,
             variedad=self.var_castillo,
+            nombre_finca="Finca Productor 1",
+            codigo_lote="LOTE-P1",
+            cantidad_kg=Decimal("350.00"),
             fecha_cosecha=date(2026, 11, 9),
-            cantidad_total=Decimal("350.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
+            publicado=False,
         )
-        Lote.objects.create(
-            cosecha=c1,
-            codigo="LOTE-P1",
-            cantidad=Decimal("350.00"),
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
-        )
-
-        f2 = Finca.objects.create(
-            nombre="Finca Productor 2",
+        self._crear_escenario_lote(
             productor_id=self.productor_2_id,
             municipio=self.muni_arboledas,
-            activo=True,
-        )
-        c2 = Cosecha.objects.create(
-            finca=f2,
             variedad=self.var_caturra,
+            nombre_finca="Finca Productor 2",
+            codigo_lote="LOTE-P2",
+            cantidad_kg=Decimal("700.00"),
             fecha_cosecha=date(2026, 11, 10),
-            cantidad_total=Decimal("700.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
-        )
-        Lote.objects.create(
-            cosecha=c2,
-            codigo="LOTE-P2",
-            cantidad=Decimal("700.00"),
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
+            publicado=False,
         )
 
         # Consulta como Asociación filtrando solo productor 1
@@ -14940,37 +14893,26 @@ class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
         """
         Valida que el ranking de fincas retorne las fincas más productivas ordenadas por volumen.
         """
-        finca_pequena = Finca.objects.create(
-            nombre="Finca Pequeña",
+        self._crear_escenario_lote(
             productor_id=self.productor_1_id,
             municipio=self.muni_toledo,
-            activo=True,
-        )
-        c_peq = Cosecha.objects.create(
-            finca=finca_pequena,
             variedad=self.var_castillo,
+            nombre_finca="Finca Pequeña",
+            codigo_lote="LOTE-PEQ",
+            cantidad_kg=Decimal("150.00"),
             fecha_cosecha=date(2026, 11, 11),
-            cantidad_total=Decimal("150.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
+            publicado=False,
         )
-        Lote.objects.create(cosecha=c_peq, codigo="LOTE-PEQ", cantidad=Decimal("150.00"))
-
-        finca_grande = Finca.objects.create(
-            nombre="Finca Grande",
+        self._crear_escenario_lote(
             productor_id=self.productor_1_id,
             municipio=self.muni_toledo,
-            activo=True,
-        )
-        c_grd = Cosecha.objects.create(
-            finca=finca_grande,
             variedad=self.var_castillo,
+            nombre_finca="Finca Grande",
+            codigo_lote="LOTE-GRD",
+            cantidad_kg=Decimal("950.00"),
             fecha_cosecha=date(2026, 11, 12),
-            cantidad_total=Decimal("950.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
+            publicado=False,
         )
-        Lote.objects.create(cosecha=c_grd, codigo="LOTE-GRD", cantidad=Decimal("950.00"))
 
         data = self.obtener_metricas_dashboard(usuario=self.productor_1_id)
         ranking = data["top_fincas"]
@@ -14986,21 +14928,16 @@ class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
         Valida que el servicio de opciones de filtro provea los catálogos válidos
         respetando el aislamiento RBAC del usuario.
         """
-        finca = Finca.objects.create(
-            nombre="Finca Opciones",
+        self._crear_escenario_lote(
             productor_id=self.productor_1_id,
             municipio=self.muni_toledo,
-            activo=True,
-        )
-        c = Cosecha.objects.create(
-            finca=finca,
             variedad=self.var_castillo,
+            nombre_finca="Finca Opciones",
+            codigo_lote="LOTE-OPC",
+            cantidad_kg=Decimal("300.00"),
             fecha_cosecha=date(2026, 11, 13),
-            cantidad_total=Decimal("300.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
+            publicado=False,
         )
-        Lote.objects.create(cosecha=c, codigo="LOTE-OPC", cantidad=Decimal("300.00"))
 
         opciones = self.obtener_opciones_filtro_dashboard(usuario=self.productor_1_id)
 
@@ -15021,7 +14958,7 @@ class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
         self.assertTrue(len(opciones["estados_comerciales"]) > 0)
 
 
-class TestScrum287EndpointApiIndicadoresDashboard(TestCase):
+class TestScrum287EndpointApiIndicadoresDashboard(_DashboardBackendTestBase):
     """
     Pruebas automatizadas de integración para los endpoints REST del Dashboard
     de Indicadores (HU-26 / SCRUM-287 / HU26-ST4):
@@ -15029,60 +14966,36 @@ class TestScrum287EndpointApiIndicadoresDashboard(TestCase):
     - GET /api/v1/indicadores/opciones-filtro/
     """
 
-    def setUp(self):
-        self.client = Client()
-        self.url_dashboard = reverse("api_v1_dashboard_indicadores")
-        self.url_opciones = reverse("api_v1_opciones_filtro_dashboard")
+    @classmethod
+    def setUpTestData(cls):
+        cls.url_dashboard = reverse("api_v1_dashboard_indicadores")
+        cls.url_opciones = reverse("api_v1_opciones_filtro_dashboard")
 
-        self.productor_id = uuid.uuid4()
-        self.otro_productor_id = uuid.uuid4()
-        self.comprador_id = uuid.uuid4()
+        cls.productor_id = uuid.uuid4()
+        cls.otro_productor_id = uuid.uuid4()
+        cls.comprador_id = uuid.uuid4()
 
-        self.municipio = Municipio.objects.filter(
-            nombre="Toledo", departamento="Norte de Santander"
-        ).first() or Municipio.objects.create(
-            codigo="MUN-TOL-ST4",
-            nombre="Toledo",
-            departamento="Norte de Santander",
-            activo=True,
-        )
-
-        self.variedad = VariedadCafe.objects.create(
+        cls.municipio = cls._obtener_o_crear_municipio("Toledo", "MUN-TOL-ST4")
+        cls.variedad = VariedadCafe.objects.create(
             nombre="Castillo ST4",
             especie=VariedadCafe.Especie.ARABICA,
             activo=True,
         )
-
-        self.finca = Finca.objects.create(
-            nombre="Finca API Indicadores",
-            productor_id=self.productor_id,
-            municipio=self.municipio,
-            activo=True,
-        )
-
-        self.cosecha = Cosecha.objects.create(
-            finca=self.finca,
-            variedad=self.variedad,
+        cls.finca, cls.cosecha, cls.lote = cls._crear_escenario_lote(
+            productor_id=cls.productor_id,
+            municipio=cls.municipio,
+            variedad=cls.variedad,
+            nombre_finca="Finca API Indicadores",
+            codigo_lote="LOTE-API-IND-01",
+            cantidad_kg=Decimal("600.00"),
             fecha_cosecha=date(2026, 11, 14),
-            cantidad_total=Decimal("600.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
         )
 
-        self.lote = Lote.objects.create(
-            cosecha=self.cosecha,
-            codigo="LOTE-API-IND-01",
-            cantidad=Decimal("600.00"),
-            publicado_en_catalogo=True,
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
-        )
+    def setUp(self):
+        self.client = Client()
 
     def _autenticar(self, usuario_id, rol="PRODUCTOR"):
-        session = self.client.session
-        session["usuario_id"] = str(usuario_id)
-        session["rol"] = rol
-        session["correo"] = f"{rol.lower()}@cafepergamo.com"
-        session.save()
+        self._autenticar_rol(usuario_id, rol=rol)
 
     def test_api_dashboard_sin_autenticacion_401_unauthorized(self):
         """
@@ -15292,119 +15205,71 @@ class TestScrum285InterfazDashboardWeb(TestCase):
         self.assertContains(resp, reverse("dashboard_indicadores"))
 
 
-class TestScrum289SuiteIntegralPruebasQAIndicadores(TestCase):
+class TestScrum289SuiteIntegralPruebasQAIndicadores(_DashboardBackendTestBase):
     """
     Subtarea: SCRUM-289 / HU26-ST5: Implementar suite integral de pruebas automatizadas y QA.
     Certifica la trazabilidad técnica de extremo a extremo, resiliencia ante estados parciales,
     consistencia cruzada entre API y Web, y aislamiento multi-inquilino.
     """
 
-    def setUp(self):
-        self.client = Client()
-        self.url_dashboard_web = reverse("dashboard_indicadores")
-        self.url_dashboard_api = reverse("api_v1_dashboard_indicadores")
+    @classmethod
+    def setUpTestData(cls):
+        cls.url_dashboard_web = reverse("dashboard_indicadores")
+        cls.url_dashboard_api = reverse("api_v1_dashboard_indicadores")
 
-        self.productor_a = uuid.uuid4()
-        self.productor_b = uuid.uuid4()
-        self.comprador_id = uuid.uuid4()
+        cls.productor_a = uuid.uuid4()
+        cls.productor_b = uuid.uuid4()
+        cls.comprador_id = uuid.uuid4()
 
-        self.mun_toledo = Municipio.objects.filter(
-            nombre="Toledo", departamento="Norte de Santander"
-        ).first() or Municipio.objects.create(
-            codigo="MUN-TOL-QA",
-            nombre="Toledo",
-            departamento="Norte de Santander",
-            activo=True,
-        )
+        cls.mun_toledo = cls._obtener_o_crear_municipio("Toledo", "MUN-TOL-QA")
+        cls.mun_chinacota = cls._obtener_o_crear_municipio("Chinácota", "MUN-CHI-QA")
 
-        self.mun_chinacota = Municipio.objects.filter(
-            nombre="Chinácota", departamento="Norte de Santander"
-        ).first() or Municipio.objects.create(
-            codigo="MUN-CHI-QA",
-            nombre="Chinácota",
-            departamento="Norte de Santander",
-            activo=True,
-        )
-
-        self.var_geisha = VariedadCafe.objects.create(
+        cls.var_geisha = VariedadCafe.objects.create(
             nombre="Geisha QA",
             especie=VariedadCafe.Especie.ARABICA,
             activo=True,
         )
-
-        self.var_castillo = VariedadCafe.objects.create(
+        cls.var_castillo = VariedadCafe.objects.create(
             nombre="Castillo QA",
             especie=VariedadCafe.Especie.ARABICA,
             activo=True,
         )
-
-        self.proceso_lavado = ProcesoBeneficio.objects.create(
+        cls.proceso_lavado = ProcesoBeneficio.objects.create(
             codigo="LAV-QA-01",
             nombre="Lavado QA",
             orden=1,
             activo=True,
         )
-
-        self.proceso_natural = ProcesoBeneficio.objects.create(
+        cls.proceso_natural = ProcesoBeneficio.objects.create(
             codigo="NAT-QA-02",
             nombre="Natural QA",
             orden=2,
             activo=True,
         )
 
-        # Finca A (Productor A en Toledo)
-        self.finca_a = Finca.objects.create(
-            nombre="Finca El Roble QA",
-            productor_id=self.productor_a,
-            municipio=self.mun_toledo,
-            activo=True,
-        )
-
-        # Finca B (Productor B en Chinácota)
-        self.finca_b = Finca.objects.create(
-            nombre="Finca La Cabaña QA",
-            productor_id=self.productor_b,
-            municipio=self.mun_chinacota,
-            activo=True,
-        )
-
-        # Cosechas
-        self.cosecha_a = Cosecha.objects.create(
-            finca=self.finca_a,
-            variedad=self.var_geisha,
+        cls.finca_a, cls.cosecha_a, cls.lote_a = cls._crear_escenario_lote(
+            productor_id=cls.productor_a,
+            municipio=cls.mun_toledo,
+            variedad=cls.var_geisha,
+            nombre_finca="Finca El Roble QA",
+            codigo_lote="LOT-QA-GEISHA-01",
+            cantidad_kg=Decimal("1000.00"),
             fecha_cosecha=date(2026, 11, 1),
-            cantidad_total=Decimal("1000.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
+            proceso=cls.proceso_lavado,
         )
-
-        self.cosecha_b = Cosecha.objects.create(
-            finca=self.finca_b,
-            variedad=self.var_castillo,
+        cls.finca_b, cls.cosecha_b, cls.lote_b = cls._crear_escenario_lote(
+            productor_id=cls.productor_b,
+            municipio=cls.mun_chinacota,
+            variedad=cls.var_castillo,
+            nombre_finca="Finca La Cabaña QA",
+            codigo_lote="LOT-QA-CASTILLO-02",
+            cantidad_kg=Decimal("500.00"),
             fecha_cosecha=date(2026, 11, 2),
-            cantidad_total=Decimal("500.00"),
-            cantidad_disponible=Decimal("0.00"),
-            activo=True,
+            proceso=cls.proceso_natural,
         )
 
-        # Lotes
-        self.lote_a = Lote.objects.create(
-            cosecha=self.cosecha_a,
-            codigo="LOT-QA-GEISHA-01",
-            cantidad=Decimal("1000.00"),
-            proceso_beneficio=self.proceso_lavado,
-            publicado_en_catalogo=True,
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
-        )
-
-        self.lote_b = Lote.objects.create(
-            cosecha=self.cosecha_b,
-            codigo="LOT-QA-CASTILLO-02",
-            cantidad=Decimal("500.00"),
-            proceso_beneficio=self.proceso_natural,
-            publicado_en_catalogo=True,
-            estado_comercial=Lote.EstadoComercial.DISPONIBLE,
-        )
+    def setUp(self):
+        self.client = Client()
 
     def test_qa_flujo_integral_trazabilidad_y_comercializacion(self):
         """
