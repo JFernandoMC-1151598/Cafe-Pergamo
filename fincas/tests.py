@@ -51,6 +51,7 @@ from fincas.forms import (
 )
 from fincas.models import (
     AvanceNegociacion,
+    AfiliacionAsociacion,
     BitacoraFichaDigital,
     BitacoraPublicacionLote,
     CaracteristicasCalidad,
@@ -163,6 +164,26 @@ def _iniciar_sesion_con_rol(client, rol, usuario_id=None):
     session["rol"] = rol
     session.save()
     return str(usuario_id)
+
+
+def _afiliar_todos_los_productores(asociacion_id):
+    """
+    Afilia a la asociación a todos los productores que tienen fincas en la base de pruebas.
+    Las pruebas de la vista panorámica (dashboard) simulan una asociación que agrupa
+    a todos los productores del fixture.
+    """
+    for productor_id in set(Finca.objects.values_list("productor_id", flat=True)):
+        AfiliacionAsociacion.objects.get_or_create(
+            asociacion_id=asociacion_id, productor_id=productor_id
+        )
+
+
+def _asociacion_de_todos():
+    """ID de una asociación nueva que agrupa a todos los productores con fincas."""
+    asociacion_id = uuid.uuid4()
+    _afiliar_todos_los_productores(asociacion_id)
+    return asociacion_id
+
 
 
 def _iniciar_sesion_productor(client, usuario_id=None):
@@ -9866,7 +9887,7 @@ class TestScrum265InterfazManifestarInteresYCatalogo(TestCase):
         # Quien consulta la ficha como comprador/visitante no gestiona lotes: la sección comercial es suya.
         with patch(
             "usuarios.templatetags.rbac_tags.usuario_tiene_permiso",
-            side_effect=lambda rol, permiso: permiso != "lotes.consultar",
+            side_effect=lambda rol, permiso: permiso not in ("lotes.consultar", "lotes.crear"),
         ):
             resp = self.client.get(url)
         self.assertEqual(resp.status_code, 200)
@@ -14661,7 +14682,7 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
         self.assertEqual(data_b["indicadores_comercializacion"]["volumen_total_producido_kg"], 600.0)
 
         # 3. Consulta como Asociación / Administrador -> Ve ambos lotes y distribución regional
-        data_asoc = self.obtener_metricas_dashboard(rol_override="ASOCIACION")
+        data_asoc = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
         self.assertEqual(data_asoc["resumen_general"]["total_lotes"], 2)
         self.assertEqual(data_asoc["resumen_general"]["total_fincas"], 2)
         self.assertEqual(data_asoc["resumen_general"]["total_municipios"], 2)
@@ -14701,12 +14722,12 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
 
         # Filtro con municipio donde sí hay datos
         filtros_ok = {"municipio_id": self.muni_toledo.pk}
-        data_toledo = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_ok)
+        data_toledo = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION", filtros=filtros_ok)
         self.assertEqual(data_toledo["resumen_general"]["total_lotes"], 1)
 
         # Filtro con municipio donde no hay lotes
         filtros_vacio = {"municipio_id": self.muni_pamplona.pk}
-        data_pamplona = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_vacio)
+        data_pamplona = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION", filtros=filtros_vacio)
         self.assertEqual(data_pamplona["resumen_general"]["total_lotes"], 0)
 
     def test_alias_canonico_obtener_indicadores_dashboard(self):
@@ -14714,8 +14735,8 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(TestCase):
         Valida que el alias de conveniencia obtener_indicadores_dashboard retorne
         exactamente el mismo DTO que obtener_metricas_dashboard.
         """
-        res1 = self.obtener_metricas_dashboard(rol_override="ASOCIACION")
-        res2 = self.obtener_indicadores_dashboard(rol_override="ASOCIACION")
+        res1 = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
+        res2 = self.obtener_indicadores_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
         self.assertEqual(res1, res2)
 
 
@@ -14943,7 +14964,7 @@ class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(TestCase):
 
         # Consulta como Asociación filtrando solo productor 1
         filtros_p1 = {"productor_id": self.productor_1_id}
-        data_p1 = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_p1)
+        data_p1 = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION", filtros=filtros_p1)
         self.assertEqual(data_p1["resumen_general"]["total_lotes"], 1)
         self.assertEqual(data_p1["indicadores_comercializacion"]["volumen_total_producido_kg"], 350.0)
 
@@ -15117,6 +15138,7 @@ class TestScrum287EndpointApiIndicadoresDashboard(TestCase):
         Usuario con rol ASOCIACION recibe 200 OK con todas las secciones de analítica macro.
         """
         self._autenticar(self.productor_id, rol="ASOCIACION")
+        _afiliar_todos_los_productores(self.productor_id)
         resp = self.client.get(self.url_dashboard)
         self.assertEqual(resp.status_code, 200)
 
@@ -15147,6 +15169,7 @@ class TestScrum287EndpointApiIndicadoresDashboard(TestCase):
         Valida que los filtros pasados en la query string (?municipio_id=...) se apliquen.
         """
         self._autenticar(self.productor_id, rol="ASOCIACION")
+        _afiliar_todos_los_productores(self.productor_id)
 
         # Filtro con el municipio de la finca
         resp_ok = self.client.get(f"{self.url_dashboard}?municipio_id={self.municipio.pk}")
@@ -15272,6 +15295,7 @@ class TestScrum285InterfazDashboardWeb(TestCase):
     def test_acceso_asociacion_renderiza_desglose_regional_y_filtros(self):
         """Usuario con rol ASOCIACION visualiza la tabla de desglose regional y ranking de fincas."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_id)
+        _afiliar_todos_los_productores(self.productor_id)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.context["metricas"]["es_asociacion_o_admin"])
@@ -15284,6 +15308,7 @@ class TestScrum285InterfazDashboardWeb(TestCase):
     def test_filtro_municipio_en_vista_web(self):
         """Parámetro GET ?municipio_id= acota las métricas pasadas al contexto del template."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_id)
+        _afiliar_todos_los_productores(self.productor_id)
 
         # Filtro con municipio donde hay finca
         resp_ok = self.client.get(f"{self.url_dashboard_web}?municipio_id={self.municipio.id}")
@@ -15490,6 +15515,7 @@ class TestScrum289SuiteIntegralPruebasQAIndicadores(TestCase):
 
         # Asociación consulta
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_a)
+        _afiliar_todos_los_productores(self.productor_a)
         resp_asoc = self.client.get(self.url_dashboard_api)
         self.assertEqual(resp_asoc.status_code, 200)
         self.assertTrue(resp_asoc.data["es_asociacion_o_admin"])
@@ -15504,6 +15530,7 @@ class TestScrum289SuiteIntegralPruebasQAIndicadores(TestCase):
         métricas ante idénticos parámetros de filtro.
         """
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_a)
+        _afiliar_todos_los_productores(self.productor_a)
 
         params = f"?municipio_id={self.mun_toledo.id}&variedad_id={self.var_geisha.id}"
         resp_api = self.client.get(f"{self.url_dashboard_api}{params}")
@@ -15655,6 +15682,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
     def test_cp_hu26_01_visualizacion_macro_asociacion_administrador(self):
         """CP-HU26-01: Visualización consolidada de todos los municipios para Asociación/Admin."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        _afiliar_todos_los_productores(self.productor_1)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
 
@@ -15683,6 +15711,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
     def test_cp_hu26_03_filtrado_dinamico_por_municipio_y_variedad(self):
         """CP-HU26-03: Filtrado multicriterio acota correctamente las agregaciones."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        _afiliar_todos_los_productores(self.productor_1)
 
         # Filtrar solo por Toledo
         resp = self.client.get(f"{self.url_dashboard_web}?municipio_id={self.mun_toledo.id}")
@@ -15732,6 +15761,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
     def test_cp_hu26_07_resiliencia_estado_vacio_sin_errores(self):
         """CP-HU26-07: Comprobación de que no ocurre ZeroDivisionError ante filtros sin resultados."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        _afiliar_todos_los_productores(self.productor_1)
         resp = self.client.get(f"{self.url_dashboard_web}?municipio_id=999999")
         self.assertEqual(resp.status_code, 200)
 
@@ -15790,7 +15820,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
                 estado_comercial=Lote.EstadoComercial.DISPONIBLE,
             )
 
-        metricas = obtener_metricas_dashboard(rol_override="ASOCIACION")
+        metricas = obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
         self.assertEqual(metricas["resumen_general"]["total_cosechas"], 18)
         self.assertEqual(metricas["top_fincas"][0]["nombre"], "Finca La Alborada ST6")
         self.assertEqual(metricas["top_fincas"][0]["volumen_producido_kg"], 1200.0)

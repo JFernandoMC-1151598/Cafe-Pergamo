@@ -50,6 +50,7 @@ from qrcode.constants import (
 
 
 from .models import (
+    AfiliacionAsociacion,
     AvanceNegociacion,
     BitacoraFichaDigital,
     BitacoraPublicacionLote,
@@ -4137,6 +4138,115 @@ def resumen_flujo_produccion(productor_id, hoy: Optional[date] = None) -> dict:
 # SERVICIOS DE ANALÍTICA E INDICADORES (HU-26 / SCRUM-235 / SCRUM-286 / SCRUM-288)
 # ==============================================================================
 
+def _id_de_usuario(usuario):
+    """UUID del usuario a partir de un id suelto o de un objeto usuario; None si no se puede."""
+    if usuario is None:
+        return None
+    if isinstance(usuario, (uuid.UUID, int, str)):
+        return usuario
+    if getattr(usuario, "is_authenticated", True):
+        return getattr(usuario, "id", None) or getattr(usuario, "pk", None)
+    return None
+
+
+def ids_productores_afiliados(asociacion_id) -> List[Any]:
+    """IDs de los productores con afiliación vigente a la asociación indicada."""
+    if not asociacion_id:
+        return []
+    try:
+        return list(
+            AfiliacionAsociacion.objects.filter(asociacion_id=asociacion_id, activo=True)
+            .values_list("productor_id", flat=True)
+        )
+    except (ValueError, ValidationError):
+        return []
+
+
+def resolver_usuario_por_correo(correo: str):
+    """Perfil de negocio (`usuarios.Usuario`) por correo; None si no existe. Aislado para poder simularlo en pruebas."""
+    from usuarios.models import Usuario
+    return Usuario.objects.select_related("rol").filter(correo__iexact=(correo or "").strip()).first()
+
+
+def afiliar_productor_a_asociacion(*, asociacion_id, correo_productor: str) -> "AfiliacionAsociacion":
+    """
+    Afilia a un productor a la asociación a partir de su correo.
+    Solo se puede afiliar a un usuario activo con rol PRODUCTOR; reafilia si se había retirado.
+    """
+    correo = (correo_productor or "").strip()
+    if not correo:
+        raise ValidationError({"correo": "Indique el correo del productor."})
+    productor = resolver_usuario_por_correo(correo)
+    rol = getattr(getattr(productor, "rol", None), "codigo", None)
+    if productor is None or str(rol).upper() != "PRODUCTOR" or not getattr(productor, "activo", True):
+        raise ValidationError({"correo": "No hay un productor activo registrado con ese correo."})
+    if str(productor.id) == str(asociacion_id):
+        raise ValidationError({"correo": "La asociación no puede afiliarse a sí misma."})
+    afiliacion, creada = AfiliacionAsociacion.objects.get_or_create(
+        asociacion_id=asociacion_id, productor_id=productor.id, defaults={"activo": True},
+    )
+    if not creada:
+        if afiliacion.activo:
+            raise ValidationError({"correo": "Ese productor ya pertenece a la asociación."})
+        afiliacion.activo = True
+        afiliacion.save(update_fields=["activo", "actualizado_en"])
+    return afiliacion
+
+
+def retirar_productor_de_asociacion(*, asociacion_id, productor_id) -> bool:
+    """Marca la afiliación como retirada (se conserva el historial). Retorna True si había una vigente."""
+    return bool(
+        AfiliacionAsociacion.objects.filter(
+            asociacion_id=asociacion_id, productor_id=productor_id, activo=True
+        ).update(activo=False)
+    )
+
+
+def resumen_productores_afiliados(asociacion_id) -> List[Dict[str, Any]]:
+    """Productores afiliados con el tamaño de su producción, para el panel de la asociación."""
+    from usuarios.models import Usuario
+
+    ids = ids_productores_afiliados(asociacion_id)
+    if not ids:
+        return []
+    try:
+        perfiles = {
+            u.id: u for u in Usuario.objects.filter(id__in=ids)
+        }
+    except Exception:
+        perfiles = {}
+    filas = []
+    for pid in ids:
+        fincas = Finca.objects.filter(productor_id=pid, activo=True)
+        cosechas = Cosecha.objects.filter(finca__productor_id=pid, finca__activo=True, activo=True)
+        kg = cosechas.aggregate(t=Sum("cantidad_total"))["t"] or Decimal("0.00")
+        lotes = Lote.objects.filter(cosecha__finca__productor_id=pid, cosecha__finca__activo=True, activo=True)
+        perfil = perfiles.get(pid)
+        filas.append({
+            "productor_id": str(pid),
+            "nombre": f"{perfil.nombres} {perfil.apellidos}".strip() if perfil else "Productor",
+            "correo": getattr(perfil, "correo", ""),
+            "fincas": fincas.count(),
+            "lotes": lotes.count(),
+            "kg_cosechados": kg,
+        })
+    filas.sort(key=lambda f: f["nombre"].lower())
+    return filas
+
+
+def _ambito_productores(rol: str, usuario, productor_filtro_id=None) -> Optional[List[Any]]:
+    """
+    Productores cuyos datos puede ver el rol en analítica y reportes.
+    None = sin restricción (administrador). Para la asociación, solo sus afiliados.
+    """
+    if rol != "ASOCIACION":
+        return None
+    ids = ids_productores_afiliados(_id_de_usuario(usuario))
+    if productor_filtro_id:
+        ids = [i for i in ids if str(i) == str(productor_filtro_id)]
+    return ids
+
+
 def resolver_rol_usuario(usuario) -> str:
     """
     Determina de forma uniforme el código de rol de un usuario del sistema,
@@ -4205,7 +4315,15 @@ def obtener_metricas_dashboard(
     qs_negociaciones = NegociacionLote.objects.select_related("lote", "lote__cosecha__finca")
 
     # Aislamiento RBAC por productor
-    if not es_asociacion_o_admin and usuario is not None:
+    ids_asociacion = _ambito_productores(rol, usuario, productor_filtro_id)
+    if ids_asociacion is not None:
+        # La asociación solo ve las fincas de los productores afiliados a ella.
+        qs_fincas = qs_fincas.filter(productor_id__in=ids_asociacion)
+        qs_cosechas = qs_cosechas.filter(finca__productor_id__in=ids_asociacion)
+        qs_lotes = qs_lotes.filter(cosecha__finca__productor_id__in=ids_asociacion)
+        qs_ventas = qs_ventas.filter(lote__cosecha__finca__productor_id__in=ids_asociacion)
+        qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__productor_id__in=ids_asociacion)
+    elif not es_asociacion_o_admin and usuario is not None:
         if isinstance(usuario, (uuid.UUID, int, str)):
             productor_id = usuario
         elif getattr(usuario, "is_authenticated", True):
@@ -4551,7 +4669,11 @@ def obtener_opciones_filtro_dashboard(usuario=None, *, rol_override: Optional[st
     qs_fincas = Finca.objects.filter(activo=True)
     qs_lotes = Lote.objects.filter(cosecha__finca__activo=True)
 
-    if not es_asociacion_o_admin and usuario is not None:
+    ids_asociacion = _ambito_productores(rol, usuario)
+    if ids_asociacion is not None:
+        qs_fincas = qs_fincas.filter(productor_id__in=ids_asociacion)
+        qs_lotes = qs_lotes.filter(cosecha__finca__productor_id__in=ids_asociacion)
+    elif not es_asociacion_o_admin and usuario is not None:
         if isinstance(usuario, (uuid.UUID, int, str)):
             productor_id = usuario
         elif getattr(usuario, "is_authenticated", True):

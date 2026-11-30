@@ -74,6 +74,12 @@
                 <p class="pg-hero-texto">
                     Monitoreo en tiempo real de etapas de beneficio, calidad sensorial SCA, volumen producido e ingresos comerciales de Café Pérgamo en Norte de Santander.
                 </p>
+                {% if rol_actual == "ASOCIACION" %}
+                <p class="pg-hero-texto mb-0">
+                    <i class="bi bi-people me-1"></i>Solo se muestran los datos de los productores afiliados a tu asociación.
+                    <a href="{% url 'panel_asociacion' %}" class="text-white fw-semibold">Gestionar afiliados</a>
+                </p>
+                {% endif %}
             </div>
             <div class="btn-action-no-print">
                 <div class="pg-hero-acciones justify-content-lg-end">

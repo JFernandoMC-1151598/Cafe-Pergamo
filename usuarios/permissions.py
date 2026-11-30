@@ -68,8 +68,8 @@ _MATRIZ_RBAC_FALLBACK = {
     "ASOCIACION": {
         "busqueda_global.usar", "catalogo.publicar_lote", "catalogo.ver_publico",
         "catalogos_maestros.administrar", "catalogos_maestros.consultar", "cosechas.consultar",
-        "ficha_digital.ver_completa", "ficha_digital.ver_publica", "fincas.actualizar",
-        "fincas.consultar", "fincas.crear", "indicadores.ver_dashboard", "lotes.cambiar_estado",
+        "ficha_digital.ver_completa", "ficha_digital.ver_publica",
+        "fincas.consultar", "indicadores.ver_dashboard", "lotes.cambiar_estado",
         "lotes.consultar", "negociaciones.gestionar", "perfil.editar_propio", "perfil.ver_propio",
         "productores.actualizar", "productores.consultar", "productores.crear",
         "productores.inactivar", "reportes.generar", "ventas.registrar",

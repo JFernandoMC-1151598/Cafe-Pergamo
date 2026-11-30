@@ -240,7 +240,7 @@
                 </ul>
             </div>
             {% endif %}
-            {% if rol_actual|tiene_permiso:"lotes.consultar" %}
+            {% if rol_actual|tiene_permiso:"lotes.crear" %}
             <a href="{% url 'mis_lotes' %}" class="btn btn-outline-pergamo btn-sm rounded-pill px-3">
                 <i class="bi bi-boxes me-1"></i>Gestionar Mis Lotes
             </a>
@@ -386,7 +386,7 @@
             <p class="text-muted mx-auto mb-4" style="max-width: 540px;">
                 {{ mensaje_catalogo_vacio }}
             </p>
-            {% if rol_actual|tiene_permiso:"lotes.consultar" %}
+            {% if rol_actual|tiene_permiso:"lotes.crear" %}
             <a href="{% url 'mis_lotes' %}" class="btn btn-pergamo px-4 fw-semibold rounded-pill">
                 <i class="bi bi-boxes me-1"></i>Ir a Mis Lotes para Publicar
             </a>

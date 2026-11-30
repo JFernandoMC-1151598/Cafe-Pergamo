@@ -32,6 +32,9 @@ urlpatterns = [
     path('lotes/<int:pk>/publicar/', views.publicar_lote_web_view, name='lote_publicar'),
     path('lotes/<int:pk>/despublicar/', views.despublicar_lote_web_view, name='lote_despublicar'),
     path('mis-lotes/interes/', views.manifestaciones_interes_productor_view, name='mis_manifestaciones_interes'),
+    path('asociacion/productores/', views.panel_asociacion_view, name='panel_asociacion'),
+    path('asociacion/productores/afiliar/', views.afiliar_productor_view, name='afiliar_productor'),
+    path('asociacion/productores/<uuid:productor_id>/retirar/', views.retirar_productor_view, name='retirar_productor'),
     path('mis-intereses/', views.mis_intereses_comprador_view, name='mis_intereses'),
     path('mis-lotes/interes/<int:pk>/negociacion/', views.negociacion_manifestacion_view, name='manifestacion_interes_negociacion'),
     path(

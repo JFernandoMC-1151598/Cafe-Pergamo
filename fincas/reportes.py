@@ -137,7 +137,12 @@ def obtener_datos_reporte_lotes(
         productor_id = getattr(usuario, "id", None) or usuario
         base_qs = Lote.objects.filter(cosecha__finca__productor_id=productor_id)
     elif rol == "ASOCIACION":
-        base_qs = Lote.objects.filter(activo=True)
+        # Solo los lotes de los productores afiliados a la asociación.
+        from .services import ids_productores_afiliados, _id_de_usuario
+        base_qs = Lote.objects.filter(
+            activo=True,
+            cosecha__finca__productor_id__in=ids_productores_afiliados(_id_de_usuario(usuario)),
+        )
     else:
         # Visitante / Comprador / Rol no privilegiado: catálogo público
         base_qs = Lote.objects.filter(

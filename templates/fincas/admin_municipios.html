@@ -32,9 +32,11 @@
             </div>
             {% elif es_vista_productor %}
             <div class="pg-hero-acciones">
+                {% if rol_actual|tiene_permiso:"fincas.crear" %}
                 <a href="{% url 'finca_registro' %}" class="btn pg-boton-claro">
                     <i class="bi bi-plus-circle me-1"></i> Registrar finca
                 </a>
+                {% endif %}
             </div>
             {% endif %}
         </div>
@@ -189,9 +191,11 @@
                                 {% elif es_vista_productor %}
                                 <h3>Aún no tienes fincas registradas</h3>
                                 <p>Cuando registres tu primera finca, aquí verás el municipio donde queda.</p>
+                                {% if rol_actual|tiene_permiso:"fincas.crear" %}
                                 <a href="{% url 'finca_registro' %}" class="btn btn-pergamo btn-sm px-4">
                                     <i class="bi bi-plus-circle me-1"></i> Registrar mi primera finca
                                 </a>
+                                {% endif %}
                                 {% else %}
                                 <h3>No se encontraron municipios</h3>
                                 <p>No hay municipios registrados en el catálogo.</p>

@@ -130,7 +130,10 @@ from .services import (
     registrar_manifestacion_interes,
     obtener_negociacion_manifestacion,
     registrar_avance_negociacion,
+    afiliar_productor_a_asociacion,
     evaluar_acceso_lote,
+    resumen_productores_afiliados,
+    retirar_productor_de_asociacion,
     resolver_lote_desde_qr,
     sanitizar_ficha_por_visibilidad,
     sincronizar_o_generar_qr_lote,
@@ -773,6 +776,10 @@ def mis_fincas_view(request):
     `api_crear_finca_view`. Nunca se expone aquí el catálogo completo de
     fincas de todos los productores -- cada quien ve únicamente las suyas.
     """
+    if _resolver_rol_codigo(request).upper() == "ASOCIACION":
+        # La asociación no tiene fincas propias: su espacio es el de sus productores afiliados.
+        return redirect("panel_asociacion")
+
     productor_id = _resolver_productor_id(request)
     if not productor_id:
         messages.error(
@@ -1306,6 +1313,9 @@ def mis_lotes_view(request):
     ajenos -- el AND de ambos filtros simplemente no devuelve nada, sin
     necesidad de un chequeo de error aparte.
     """
+    if _resolver_rol_codigo(request).upper() == "ASOCIACION":
+        return redirect("panel_asociacion")
+
     productor_id = _resolver_productor_id(request)
     if not productor_id:
         messages.error(
@@ -3462,3 +3472,65 @@ def exportar_catalogo_pdf_view(request):
     return response
 
 
+
+
+
+# =============================================================================
+# PANEL DE LA ASOCIACIÓN: PRODUCTORES AFILIADOS
+# =============================================================================
+
+def _es_asociacion(request) -> bool:
+    return _resolver_rol_codigo(request).upper() == "ASOCIACION"
+
+
+@permiso_requerido_sesion("productores.consultar")
+def panel_asociacion_view(request):
+    """
+    Espacio de la asociación: los productores afiliados y el tamaño de su producción.
+    Los indicadores y reportes de la asociación se calculan solo con estas fincas.
+    """
+    if not _es_asociacion(request):
+        messages.info(request, "Este espacio es para cuentas de asociación.")
+        return redirect("home")
+
+    productores = resumen_productores_afiliados(_resolver_productor_id(request))
+    return render(
+        request,
+        "fincas/panel_asociacion.html",
+        {
+            "productores": productores,
+            "total_productores": len(productores),
+            "total_fincas": sum(p["fincas"] for p in productores),
+            "total_lotes": sum(p["lotes"] for p in productores),
+            "total_kg": sum((p["kg_cosechados"] for p in productores), Decimal("0.00")),
+        },
+    )
+
+
+@permiso_requerido_sesion("productores.actualizar")
+def afiliar_productor_view(request):
+    if not _es_asociacion(request) or request.method != "POST":
+        return redirect("panel_asociacion")
+    try:
+        afiliar_productor_a_asociacion(
+            asociacion_id=_resolver_productor_id(request),
+            correo_productor=request.POST.get("correo", ""),
+        )
+        messages.success(request, "Productor afiliado a la asociación.")
+    except ValidationError as exc:
+        mensajes = exc.message_dict if hasattr(exc, "message_dict") else {}
+        messages.error(request, next(iter(mensajes.values()))[0] if mensajes else "No se pudo afiliar al productor.")
+    return redirect("panel_asociacion")
+
+
+@permiso_requerido_sesion("productores.actualizar")
+def retirar_productor_view(request, productor_id):
+    if not _es_asociacion(request) or request.method != "POST":
+        return redirect("panel_asociacion")
+    if retirar_productor_de_asociacion(
+        asociacion_id=_resolver_productor_id(request), productor_id=productor_id
+    ):
+        messages.success(request, "Productor retirado de la asociación. Sus datos ya no aparecen en tus indicadores.")
+    else:
+        messages.error(request, "Ese productor no está afiliado a tu asociación.")
+    return redirect("panel_asociacion")
