@@ -4139,6 +4139,7 @@ def obtener_metricas_dashboard(
 
     # Querysets base
     qs_fincas = Finca.objects.filter(activo=True)
+    qs_cosechas = Cosecha.objects.filter(finca__activo=True, activo=True)
     qs_lotes = Lote.objects.filter(cosecha__finca__activo=True)
     qs_ventas = VentaLote.objects.select_related("lote", "lote__cosecha__finca")
     qs_negociaciones = NegociacionLote.objects.select_related("lote", "lote__cosecha__finca")
@@ -4153,12 +4154,14 @@ def obtener_metricas_dashboard(
             productor_id = None
         if productor_id:
             qs_fincas = qs_fincas.filter(productor_id=productor_id)
+            qs_cosechas = qs_cosechas.filter(finca__productor_id=productor_id)
             qs_lotes = qs_lotes.filter(cosecha__finca__productor_id=productor_id)
             qs_ventas = qs_ventas.filter(lote__cosecha__finca__productor_id=productor_id)
             qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__productor_id=productor_id)
     elif es_asociacion_o_admin and productor_filtro_id:
         # Filtro opcional de productor específico para roles Asociación/Admin
         qs_fincas = qs_fincas.filter(productor_id=productor_filtro_id)
+        qs_cosechas = qs_cosechas.filter(finca__productor_id=productor_filtro_id)
         qs_lotes = qs_lotes.filter(cosecha__finca__productor_id=productor_filtro_id)
         qs_ventas = qs_ventas.filter(lote__cosecha__finca__productor_id=productor_filtro_id)
         qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__productor_id=productor_filtro_id)
@@ -4166,17 +4169,20 @@ def obtener_metricas_dashboard(
     # Filtros condicionales
     if finca_id:
         qs_fincas = qs_fincas.filter(pk=finca_id)
+        qs_cosechas = qs_cosechas.filter(finca_id=finca_id)
         qs_lotes = qs_lotes.filter(cosecha__finca_id=finca_id)
         qs_ventas = qs_ventas.filter(lote__cosecha__finca_id=finca_id)
         qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca_id=finca_id)
 
     if municipio_id:
         qs_fincas = qs_fincas.filter(municipio_id=municipio_id)
+        qs_cosechas = qs_cosechas.filter(finca__municipio_id=municipio_id)
         qs_lotes = qs_lotes.filter(cosecha__finca__municipio_id=municipio_id)
         qs_ventas = qs_ventas.filter(lote__cosecha__finca__municipio_id=municipio_id)
         qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__municipio_id=municipio_id)
 
     if variedad_id:
+        qs_cosechas = qs_cosechas.filter(variedad_id=variedad_id)
         qs_lotes = qs_lotes.filter(cosecha__variedad_id=variedad_id)
         qs_ventas = qs_ventas.filter(lote__cosecha__variedad_id=variedad_id)
         qs_negociaciones = qs_negociaciones.filter(lote__cosecha__variedad_id=variedad_id)
@@ -4185,16 +4191,19 @@ def obtener_metricas_dashboard(
         qs_lotes = qs_lotes.filter(estado_comercial=str(estado_comercial).upper())
 
     if fecha_inicio:
+        qs_cosechas = qs_cosechas.filter(fecha_cosecha__gte=fecha_inicio)
         qs_lotes = qs_lotes.filter(cosecha__fecha_cosecha__gte=fecha_inicio)
         qs_ventas = qs_ventas.filter(fecha_venta__date__gte=fecha_inicio)
 
     if fecha_fin:
+        qs_cosechas = qs_cosechas.filter(fecha_cosecha__lte=fecha_fin)
         qs_lotes = qs_lotes.filter(cosecha__fecha_cosecha__lte=fecha_fin)
         qs_ventas = qs_ventas.filter(fecha_venta__date__lte=fecha_fin)
 
     # 1. Resumen General
     total_lotes = qs_lotes.count()
     total_fincas = qs_fincas.count()
+    total_cosechas = qs_cosechas.count()
     total_municipios = qs_fincas.values("municipio_id").distinct().count()
     total_productores = qs_fincas.values("productor_id").distinct().count()
 
@@ -4292,64 +4301,120 @@ def obtener_metricas_dashboard(
         else 0.0
     )
 
-    # 4. Distribución Regional por Municipio
+    # 4. Distribución Regional por Municipio (consultas agregadas sin N+1)
+    lotes_por_mun = {
+        row["cosecha__finca__municipio_id"]: row
+        for row in qs_lotes.values("cosecha__finca__municipio_id").annotate(
+            total_lotes=Count("id"),
+            kg_prod=Sum("cantidad"),
+        )
+    }
+    ventas_por_mun = {
+        row["lote__cosecha__finca__municipio_id"]: row
+        for row in qs_ventas.values("lote__cosecha__finca__municipio_id").annotate(
+            s_kg=Sum("cantidad_kg"),
+            s_cop=Sum("precio_total"),
+        )
+    }
+    sca_por_mun = {
+        row["lote__cosecha__finca__municipio_id"]: row["avg_taza"]
+        for row in calidad_qs.filter(puntaje_taza__isnull=False)
+        .values("lote__cosecha__finca__municipio_id")
+        .annotate(avg_taza=Avg("puntaje_taza"))
+    }
+
     distribucion_regional = []
     municipios_ids = list(qs_fincas.values_list("municipio_id", flat=True).distinct())
     for mun in Municipio.objects.filter(id__in=municipios_ids).order_by("nombre"):
-        lotes_mun = qs_lotes.filter(cosecha__finca__municipio=mun)
-        ventas_mun = qs_ventas.filter(lote__cosecha__finca__municipio=mun)
-
-        kg_prod = float(lotes_mun.aggregate(s=Sum("cantidad"))["s"] or Decimal("0.00"))
-        v_agg = ventas_mun.aggregate(s_kg=Sum("cantidad_kg"), s_cop=Sum("precio_total"))
-        kg_vend = float(v_agg["s_kg"] or Decimal("0.00"))
-        ingr_cop = float(v_agg["s_cop"] or Decimal("0.00"))
+        l_row = lotes_por_mun.get(mun.id, {})
+        v_row = ventas_por_mun.get(mun.id, {})
+        kg_prod = float(l_row.get("kg_prod") or Decimal("0.00"))
+        kg_vend = float(v_row.get("s_kg") or Decimal("0.00"))
+        ingr_cop = float(v_row.get("s_cop") or Decimal("0.00"))
+        avg_sca_mun = sca_por_mun.get(mun.id)
 
         distribucion_regional.append({
             "municipio_id": mun.id,
             "municipio": mun.nombre,
             "departamento": mun.departamento,
-            "total_lotes": lotes_mun.count(),
+            "total_lotes": l_row.get("total_lotes", 0),
             "volumen_producido_kg": round(kg_prod + kg_vend, 2),
             "volumen_vendido_kg": round(kg_vend, 2),
             "ingresos_totales_cop": round(ingr_cop, 2),
+            "puntaje_sca_promedio": round(float(avg_sca_mun), 2) if avg_sca_mun is not None else 0.0,
         })
 
     # 5. Desglose de Producción y Comercialización por Variedad de Café (HU26-ST3)
+    lotes_por_var = {
+        row["cosecha__variedad_id"]: row
+        for row in qs_lotes.values("cosecha__variedad_id").annotate(
+            total_lotes=Count("id"),
+            kg_prod=Sum("cantidad"),
+            kg_disp=Sum(
+                "cantidad",
+                filter=Q(publicado_en_catalogo=True) & ~Q(estado_comercial=Lote.EstadoComercial.VENDIDO),
+            ),
+        )
+    }
+    ventas_por_var = {
+        row["lote__cosecha__variedad_id"]: row
+        for row in qs_ventas.values("lote__cosecha__variedad_id").annotate(
+            s_kg=Sum("cantidad_kg"),
+            s_cop=Sum("precio_total"),
+        )
+    }
+
     volumen_por_variedad = []
-    variedades_ids = list(qs_lotes.values_list("cosecha__variedad_id", flat=True).distinct())
+    variedades_ids = [vid for vid in qs_lotes.values_list("cosecha__variedad_id", flat=True).distinct() if vid]
     for var in VariedadCafe.objects.filter(id__in=variedades_ids).order_by("nombre"):
-        lotes_var = qs_lotes.filter(cosecha__variedad=var)
-        ventas_var = qs_ventas.filter(lote__cosecha__variedad=var)
-        kg_prod_var = float(lotes_var.aggregate(s=Sum("cantidad"))["s"] or Decimal("0.00"))
-        v_agg_var = ventas_var.aggregate(s_kg=Sum("cantidad_kg"), s_cop=Sum("precio_total"))
-        kg_vend_var = float(v_agg_var["s_kg"] or Decimal("0.00"))
+        l_row = lotes_por_var.get(var.id, {})
+        v_row = ventas_por_var.get(var.id, {})
+        kg_prod_var = float(l_row.get("kg_prod") or Decimal("0.00"))
+        kg_disp_var = float(l_row.get("kg_disp") or Decimal("0.00"))
+        kg_vend_var = float(v_row.get("s_kg") or Decimal("0.00"))
         volumen_por_variedad.append({
             "variedad_id": var.id,
             "variedad": var.nombre,
-            "total_lotes": lotes_var.count(),
+            "total_lotes": l_row.get("total_lotes", 0),
             "volumen_producido_kg": round(kg_prod_var + kg_vend_var, 2),
+            "volumen_disponible_kg": round(kg_disp_var, 2),
             "volumen_vendido_kg": round(kg_vend_var, 2),
-            "ingresos_totales_cop": round(float(v_agg_var["s_cop"] or Decimal("0.00")), 2),
+            "ingresos_totales_cop": round(float(v_row.get("s_cop") or Decimal("0.00")), 2),
         })
 
-    # 6. Ranking Top Fincas Productivas (HU26-ST3)
+    # 6. Ranking Top Fincas Productivas (HU26-ST3) — ordena todas las fincas antes de tomar Top 5
+    lotes_por_finca = {
+        row["cosecha__finca_id"]: row
+        for row in qs_lotes.values("cosecha__finca_id").annotate(
+            total_lotes=Count("id"),
+            kg_prod=Sum("cantidad"),
+        )
+    }
+    ventas_por_finca = {
+        row["lote__cosecha__finca_id"]: row
+        for row in qs_ventas.values("lote__cosecha__finca_id").annotate(
+            s_kg=Sum("cantidad_kg"),
+            s_cop=Sum("precio_total"),
+        )
+    }
+
     top_fincas = []
-    for f in qs_fincas.select_related("municipio")[:15]:
-        lotes_f = qs_lotes.filter(cosecha__finca=f)
-        ventas_f = qs_ventas.filter(lote__cosecha__finca=f)
-        kg_prod_f = float(lotes_f.aggregate(s=Sum("cantidad"))["s"] or Decimal("0.00"))
-        v_agg_f = ventas_f.aggregate(s_kg=Sum("cantidad_kg"), s_cop=Sum("precio_total"))
-        kg_vend_f = float(v_agg_f["s_kg"] or Decimal("0.00"))
-        if lotes_f.exists() or ventas_f.exists():
-            top_fincas.append({
-                "finca_id": f.id,
-                "nombre": f.nombre,
-                "municipio": f.municipio.nombre if f.municipio else "N/A",
-                "total_lotes": lotes_f.count(),
-                "volumen_producido_kg": round(kg_prod_f + kg_vend_f, 2),
-                "volumen_vendido_kg": round(kg_vend_f, 2),
-                "ingresos_totales_cop": round(float(v_agg_f["s_cop"] or Decimal("0.00")), 2),
-            })
+    for f in qs_fincas.select_related("municipio"):
+        if f.id not in lotes_por_finca and f.id not in ventas_por_finca:
+            continue
+        l_row = lotes_por_finca.get(f.id, {})
+        v_row = ventas_por_finca.get(f.id, {})
+        kg_prod_f = float(l_row.get("kg_prod") or Decimal("0.00"))
+        kg_vend_f = float(v_row.get("s_kg") or Decimal("0.00"))
+        top_fincas.append({
+            "finca_id": f.id,
+            "nombre": f.nombre,
+            "municipio": f.municipio.nombre if f.municipio else "N/A",
+            "total_lotes": l_row.get("total_lotes", 0),
+            "volumen_producido_kg": round(kg_prod_f + kg_vend_f, 2),
+            "volumen_vendido_kg": round(kg_vend_f, 2),
+            "ingresos_totales_cop": round(float(v_row.get("s_cop") or Decimal("0.00")), 2),
+        })
     top_fincas.sort(key=lambda x: x["volumen_producido_kg"], reverse=True)
     top_fincas = top_fincas[:5]
 
@@ -4359,6 +4424,7 @@ def obtener_metricas_dashboard(
         "resumen_general": {
             "total_lotes": total_lotes,
             "total_fincas": total_fincas,
+            "total_cosechas": total_cosechas,
             "total_municipios": total_municipios,
             "total_productores": total_productores,
         },

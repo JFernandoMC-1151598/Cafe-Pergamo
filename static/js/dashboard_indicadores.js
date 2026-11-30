@@ -44,6 +44,22 @@
         minimumFractionDigits: 0
     });
 
+    function escaparHtml(valor) {
+        return String(valor ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function obtenerVolumenDisponibleVariedad(v) {
+        if (v.volumen_disponible_kg !== undefined && v.volumen_disponible_kg !== null) {
+            return v.volumen_disponible_kg;
+        }
+        return Math.max((v.volumen_producido_kg ?? 0) - (v.volumen_vendido_kg ?? 0), 0);
+    }
+
     /**
      * Extrae el contexto inicial serializado por Django
      */
@@ -120,8 +136,8 @@
         if (canvasVariedades) {
             const variedades = comercializacion.volumen_por_variedad || [];
             const labelsVariedades = variedades.map(v => v.variedad);
-            const dataVendidos = variedades.map(v => v.volumen_vendido_kg);
-            const dataDisponibles = variedades.map(v => v.volumen_disponible_kg);
+            const dataVendidos = variedades.map(v => v.volumen_vendido_kg ?? 0);
+            const dataDisponibles = variedades.map(obtenerVolumenDisponibleVariedad);
 
             chartVariedadesInstance = new Chart(canvasVariedades.getContext('2d'), {
                 type: 'bar',
@@ -214,10 +230,10 @@
 
             if (datos.es_asociacion_o_admin) {
                 labelsRegional = regional.map(r => r.municipio);
-                dataRegional = regional.map(r => r.volumen_total_kg);
+                dataRegional = regional.map(r => r.volumen_producido_kg ?? r.volumen_total_kg ?? 0);
             } else {
-                labelsRegional = topFincas.map(f => f.finca);
-                dataRegional = topFincas.map(f => f.volumen_kg);
+                labelsRegional = topFincas.map(f => f.nombre ?? f.finca);
+                dataRegional = topFincas.map(f => f.volumen_producido_kg ?? f.volumen_kg ?? 0);
             }
 
             chartRegionalInstance = new Chart(canvasRegional.getContext('2d'), {
@@ -324,13 +340,13 @@
 
         // Actualizar Embudo si existe en la vista
         const elEmbudoSol = document.getElementById('embudoSolicitadas');
-        if (elEmbudoSol) elEmbudoSol.textContent = embudo.solicitada ?? 0;
+        if (elEmbudoSol) elEmbudoSol.textContent = embudo.solicitadas ?? embudo.solicitada ?? 0;
         const elEmbudoNeg = document.getElementById('embudoEnNegociacion');
         if (elEmbudoNeg) elEmbudoNeg.textContent = embudo.en_negociacion ?? 0;
         const elEmbudoAce = document.getElementById('embudoAceptadas');
-        if (elEmbudoAce) elEmbudoAce.textContent = embudo.aceptada ?? 0;
+        if (elEmbudoAce) elEmbudoAce.textContent = embudo.aceptadas ?? embudo.aceptada ?? 0;
         const elEmbudoRec = document.getElementById('embudoRechazadas');
-        if (elEmbudoRec) elEmbudoRec.textContent = embudo.rechazada ?? 0;
+        if (elEmbudoRec) elEmbudoRec.textContent = embudo.rechazadas ?? embudo.rechazada ?? 0;
 
         // 2. Actualizar Datasets de Chart.js
         if (chartEtapasInstance) {
@@ -348,8 +364,8 @@
         if (chartVariedadesInstance) {
             const variedades = comercializacion.volumen_por_variedad || [];
             chartVariedadesInstance.data.labels = variedades.length ? variedades.map(v => v.variedad) : ['Sin datos'];
-            chartVariedadesInstance.data.datasets[0].data = variedades.length ? variedades.map(v => v.volumen_vendido_kg) : [0];
-            chartVariedadesInstance.data.datasets[1].data = variedades.length ? variedades.map(v => v.volumen_disponible_kg) : [0];
+            chartVariedadesInstance.data.datasets[0].data = variedades.length ? variedades.map(v => v.volumen_vendido_kg ?? 0) : [0];
+            chartVariedadesInstance.data.datasets[1].data = variedades.length ? variedades.map(obtenerVolumenDisponibleVariedad) : [0];
             chartVariedadesInstance.update();
         }
 
@@ -369,10 +385,10 @@
             const topFincas = comercializacion.top_fincas || [];
             if (datos.es_asociacion_o_admin) {
                 chartRegionalInstance.data.labels = regional.length ? regional.map(r => r.municipio) : ['Sin datos'];
-                chartRegionalInstance.data.datasets[0].data = regional.length ? regional.map(r => r.volumen_total_kg) : [0];
+                chartRegionalInstance.data.datasets[0].data = regional.length ? regional.map(r => r.volumen_producido_kg ?? r.volumen_total_kg ?? 0) : [0];
             } else {
-                chartRegionalInstance.data.labels = topFincas.length ? topFincas.map(f => f.finca) : ['Sin datos'];
-                chartRegionalInstance.data.datasets[0].data = topFincas.length ? topFincas.map(f => f.volumen_kg) : [0];
+                chartRegionalInstance.data.labels = topFincas.length ? topFincas.map(f => f.nombre ?? f.finca) : ['Sin datos'];
+                chartRegionalInstance.data.datasets[0].data = topFincas.length ? topFincas.map(f => f.volumen_producido_kg ?? f.volumen_kg ?? 0) : [0];
             }
             chartRegionalInstance.update();
         }
@@ -409,21 +425,22 @@
                 } else {
                     let html = '';
                     regional.forEach(r => {
-                        const puntajeHtml = r.puntaje_sca_promedio > 0
-                            ? `<span class="pg-pill pg-pill-alerta">${r.puntaje_sca_promedio} pts</span>`
+                        const puntaje = Number(r.puntaje_sca_promedio || 0);
+                        const puntajeHtml = puntaje > 0
+                            ? `<span class="pg-pill pg-pill-alerta">${escaparHtml(puntaje)} pts</span>`
                             : `<span class="text-muted small">—</span>`;
 
                         html += `
                             <tr>
                                 <td class="fw-semibold">
-                                    <i class="bi bi-geo-alt-fill pg-ico me-1"></i>${r.municipio}
+                                    <i class="bi bi-geo-alt-fill pg-ico me-1"></i>${escaparHtml(r.municipio)}
                                 </td>
                                 <td class="text-center">
                                     <span class="pg-pill pg-pill-off">${r.total_lotes ?? r.lotes ?? 0}</span>
                                 </td>
                                 <td class="text-end fw-semibold">${formateadorNumero.format(r.volumen_producido_kg ?? r.volumen_total_kg ?? 0)} kg</td>
-                                <td class="text-end text-success fw-semibold">${formateadorNumero.format(r.volumen_vendido_kg)} kg</td>
-                                <td class="text-end fw-bold">${formateadorMoneda.format(r.ingresos_totales_cop)}</td>
+                                <td class="text-end text-success fw-semibold">${formateadorNumero.format(r.volumen_vendido_kg ?? 0)} kg</td>
+                                <td class="text-end fw-bold">${formateadorMoneda.format(r.ingresos_totales_cop ?? 0)}</td>
                                 <td class="text-center">${puntajeHtml}</td>
                             </tr>
                         `;
@@ -447,8 +464,8 @@
                         html += `
                             <tr>
                                 <td>
-                                    <div class="fw-bold text-truncate" style="max-width: 140px;">${f.nombre ?? f.finca}</div>
-                                    <small class="text-muted">${f.municipio}</small>
+                                    <div class="fw-bold text-truncate" style="max-width: 140px;">${escaparHtml(f.nombre ?? f.finca)}</div>
+                                    <small class="text-muted">${escaparHtml(f.municipio)}</small>
                                 </td>
                                 <td class="text-center">
                                     <span class="pg-pill pg-pill-off">${f.total_lotes ?? f.lotes ?? 0}</span>

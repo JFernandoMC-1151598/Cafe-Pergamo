@@ -158,8 +158,8 @@
                 <select name="estado_comercial" id="filtroEstadoComercial" class="form-select form-select-sm">
                     <option value="">Todos los estados</option>
                     {% for est in opciones_filtro.estados_comerciales %}
-                    <option value="{{ est }}" {% if filtros_actuales.estado_comercial == est %}selected{% endif %}>
-                        {{ est }}
+                    <option value="{{ est.codigo }}" {% if filtros_actuales.estado_comercial == est.codigo %}selected{% endif %}>
+                        {{ est.nombre }}
                     </option>
                     {% endfor %}
                 </select>
@@ -540,7 +540,7 @@
                         <div class="row g-3">
                             <div class="col-6 col-md-3 text-center p-3 border-end">
                                 <span class="d-block text-muted small text-uppercase fw-bold">Solicitadas</span>
-                                <span class="h4 fw-bold pg-texto-marca" id="embudoSolicitadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.solicitada }}</span>
+                                <span class="h4 fw-bold pg-texto-marca" id="embudoSolicitadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.solicitadas }}</span>
                             </div>
                             <div class="col-6 col-md-3 text-center p-3 border-end">
                                 <span class="d-block text-muted small text-uppercase fw-bold">En Trámite</span>
@@ -548,11 +548,11 @@
                             </div>
                             <div class="col-6 col-md-3 text-center p-3 border-end">
                                 <span class="d-block text-muted small text-uppercase fw-bold">Aceptadas</span>
-                                <span class="h4 fw-bold text-success" id="embudoAceptadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.aceptada }}</span>
+                                <span class="h4 fw-bold text-success" id="embudoAceptadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.aceptadas }}</span>
                             </div>
                             <div class="col-6 col-md-3 text-center p-3">
                                 <span class="d-block text-muted small text-uppercase fw-bold">Rechazadas</span>
-                                <span class="h4 fw-bold text-danger" id="embudoRechazadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.rechazada }}</span>
+                                <span class="h4 fw-bold text-danger" id="embudoRechazadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.rechazadas }}</span>
                             </div>
                         </div>
                     </div>
