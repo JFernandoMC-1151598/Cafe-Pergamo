@@ -139,4 +139,10 @@ urlpatterns = [
 
     # Interfaz Web de Dashboard de Indicadores (HU-26 / SCRUM-285)
     path('dashboard/', views.dashboard_indicadores_web_view, name='dashboard_indicadores'),
+
+    # Exportación de Reportes en Excel y PDF (HU-27 / SCRUM-304, SCRUM-305)
+    path('reportes/lotes/excel/', views.exportar_lotes_excel_view, name='exportar_lotes_excel'),
+    path('reportes/lotes/pdf/', views.exportar_lotes_pdf_view, name='exportar_lotes_pdf'),
+    path('reportes/catalogo/excel/', views.exportar_catalogo_excel_view, name='exportar_catalogo_excel'),
+    path('reportes/catalogo/pdf/', views.exportar_catalogo_pdf_view, name='exportar_catalogo_pdf'),
 ]
