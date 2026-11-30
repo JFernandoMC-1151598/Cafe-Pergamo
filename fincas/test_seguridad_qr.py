@@ -80,7 +80,11 @@ class QRPrivadoNoSeFiltraTests(_EntornoLoteQR):
         for nombre, url in self._urls_publicas().items():
             with self.subTest(camino=nombre):
                 resp = self.client.get(url)
-                self.assertEqual(resp.status_code, 403, f"{nombre} debe negar el acceso")
+                if nombre in ("web_publica", "web_qr"):
+                    self.assertEqual(resp.status_code, 302)
+                    self.assertIn(reverse("login"), resp.url)
+                else:
+                    self.assertEqual(resp.status_code, 403, f"{nombre} debe negar el acceso")
                 cuerpo = resp.content.decode("utf-8", "ignore")
                 self.assertNotIn("7.301234", cuerpo)
                 self.assertNotIn("-72.501234", cuerpo)
@@ -119,11 +123,17 @@ class QRPrivadoNoSeFiltraTests(_EntornoLoteQR):
 class LoteDadoDeBajaYQRInactivoTests(_EntornoLoteQR):
     def test_lote_dado_de_baja_no_es_consultable_por_terceros(self):
         Lote.objects.filter(pk=self.lote.pk).update(activo=False)
-        for nombre, url in self._urls_publicas().items():
+        urls = self._urls_publicas()
+        for nombre, url in urls.items():
             if nombre in ("png", "etiqueta"):
                 continue  # estas dos ya exigen lote activo con 404 propio
             with self.subTest(camino=nombre):
-                self.assertEqual(self.client.get(url).status_code, 404)
+                esperado = 302 if nombre in ("web_publica", "web_qr") else 404
+                self.assertEqual(self.client.get(url).status_code, esperado)
+        _iniciar_sesion_comprador(self.client)
+        for nombre in ("web_publica", "web_qr"):
+            with self.subTest(autenticado=nombre):
+                self.assertEqual(self.client.get(urls[nombre]).status_code, 404)
 
     def test_el_dueno_aun_ve_su_lote_dado_de_baja(self):
         Lote.objects.filter(pk=self.lote.pk).update(activo=False)
@@ -136,6 +146,11 @@ class LoteDadoDeBajaYQRInactivoTests(_EntornoLoteQR):
         for nombre in ("api_ficha_codigo", "api_ficha_pk", "web_ficha_codigo", "web_ficha_pk",
                        "web_publica", "web_qr", "api_qr", "api_lote"):
             with self.subTest(camino=nombre):
+                esperado = 302 if nombre in ("web_publica", "web_qr") else 404
+                self.assertEqual(self.client.get(urls[nombre]).status_code, esperado)
+        _iniciar_sesion_comprador(self.client)
+        for nombre in ("web_publica", "web_qr"):
+            with self.subTest(autenticado=nombre):
                 self.assertEqual(self.client.get(urls[nombre]).status_code, 404)
 
 
@@ -193,15 +208,17 @@ class DatosPersonalesYUbicacionTests(_EntornoLoteQR):
 class ConsultasNoEscribenNiFiltranTests(_EntornoLoteQR):
     def test_get_anonimo_no_crea_un_qr_faltante(self):
         CodigoQRLote.objects.filter(lote=self.lote).delete()
+        qr_web = reverse("trazabilidad_qr_web", kwargs={"identificador": f"QR-{self.lote.codigo}"})
         for url in (
-            reverse("trazabilidad_qr_web", kwargs={"identificador": f"QR-{self.lote.codigo}"}),
+            qr_web,
             reverse("api_consultar_ficha_desde_qr", kwargs={"identificador": f"QR-{self.lote.codigo}"}),
             reverse("qr_descargar_directo", kwargs={"identificador": f"QR-{self.lote.codigo}"}),
             reverse("lote_qr_descargar", kwargs={"pk": self.lote.pk}),
             reverse("lote_qr_imprimir", kwargs={"pk": self.lote.pk}),
         ):
             with self.subTest(url=url):
-                self.assertEqual(self.client.get(url).status_code, 404)
+                esperado = 302 if url == qr_web else 404
+                self.assertEqual(self.client.get(url).status_code, esperado)
                 self.assertFalse(CodigoQRLote.objects.filter(lote=self.lote).exists())
 
     def test_el_dueno_si_puede_generar_su_qr_faltante(self):
@@ -215,11 +232,15 @@ class ConsultasNoEscribenNiFiltranTests(_EntornoLoteQR):
     def test_los_errores_internos_no_se_muestran_al_usuario(self):
         urls = self._urls_publicas()
         with patch("fincas.views.obtener_ficha_consolidada_lote", side_effect=RuntimeError("clave-interna-xyz")):
-            for nombre in ("api_ficha_codigo", "web_ficha_codigo", "web_qr", "api_qr"):
+            for nombre in ("api_ficha_codigo", "web_ficha_codigo", "api_qr"):
                 with self.subTest(camino=nombre):
                     resp = self.client.get(urls[nombre])
                     self.assertEqual(resp.status_code, 500)
                     self.assertNotIn("clave-interna-xyz", resp.content.decode("utf-8", "ignore"))
+            _iniciar_sesion_comprador(self.client)
+            resp_qr = self.client.get(urls["web_qr"])
+            self.assertEqual(resp_qr.status_code, 500)
+            self.assertNotIn("clave-interna-xyz", resp_qr.content.decode("utf-8", "ignore"))
 
 
 @override_settings(CONSULTA_PUBLICA_LIMITE_POR_MINUTO=3)
@@ -351,3 +372,47 @@ class PoliticaDeAccesoPorRolTests(_EntornoLoteQR):
         self.client.logout()
         _iniciar_sesion_con_rol(self.client, "ADMINISTRADOR", usuario_id=uuid.uuid4())
         self.assertEqual(self.client.get(urls["web_ficha_codigo"]).status_code, 200)
+
+
+class QRExigeSesionYRedirigeLoginTests(_EntornoLoteQR):
+    """
+    Al escanear una ruta QR sin sesión iniciada, incluso en lotes publicados en el catálogo,
+    el visitante es redirigido al login con `?next=` y no ve la trazabilidad.
+    """
+
+    def _rutas_qr(self):
+        qr = Lote.objects.get(pk=self.lote.pk).identificador_qr
+        return (
+            reverse("trazabilidad_lote_publica_root", kwargs={"codigo": self.lote.codigo}),
+            reverse("trazabilidad_lote_publica", kwargs={"codigo": self.lote.codigo}),
+            reverse("trazabilidad_qr_publica_root", kwargs={"identificador": qr}),
+            reverse("trazabilidad_qr_web", kwargs={"identificador": qr}),
+            reverse("escanear_qr_web_directo", kwargs={"identificador": qr}),
+        )
+
+    def test_escaneo_qr_sin_sesion_redirige_a_login_sin_exponer_trazabilidad(self):
+        for url in self._rutas_qr():
+            with self.subTest(url=url):
+                resp = self.client.get(url)
+                self.assertEqual(resp.status_code, 302)
+                self.assertTrue(resp.url.startswith(f"{reverse('login')}?next="))
+                self.assertNotIn("Finca Segura", resp.content.decode("utf-8", "ignore"))
+
+    def test_ficha_desde_catalogo_sigue_accesible_sin_sesion_si_esta_publicado(self):
+        url_catalogo = reverse("lote_ficha_digital_web", kwargs={"codigo": self.lote.codigo})
+        resp = self.client.get(url_catalogo)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, self.lote.codigo)
+
+    def test_escaneo_qr_con_sesion_muestra_trazabilidad_o_403_segun_reglas(self):
+        _iniciar_sesion_comprador(self.client)
+        for url in self._rutas_qr():
+            with self.subTest(publicado=True, url=url):
+                resp = self.client.get(url)
+                self.assertEqual(resp.status_code, 200)
+                self.assertContains(resp, self.lote.codigo)
+
+        Lote.objects.filter(pk=self.lote.pk).update(publicado_en_catalogo=False)
+        for url in self._rutas_qr():
+            with self.subTest(publicado=False, url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)

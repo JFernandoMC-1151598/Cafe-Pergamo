@@ -29,6 +29,7 @@ from decimal import Decimal
 import json
 import logging
 from typing import Optional
+from urllib.parse import urlencode
 
 logger = logging.getLogger(__name__)
 
@@ -1588,13 +1589,29 @@ def api_consultar_ficha_digital_view(request, codigo=None):
 # VISTA WEB FICHA DIGITAL CONSOLIDADA POR LOTE (HU-17 / SCRUM-168)
 # =============================================================================
 
+def _redirigir_login_si_qr_sin_sesion(request, requiere_sesion_qr: bool):
+    """
+    Exige sesión iniciada al escanear rutas de código QR, enviando al usuario
+    al login con `?next=` sin mostrar ni filtrar datos de trazabilidad.
+    """
+    if requiere_sesion_qr and not _resolver_productor_id(request):
+        query = urlencode({"next": request.get_full_path()})
+        return redirect(f"{reverse('login')}?{query}")
+    return None
+
+
 @limitar_consultas_publicas
-def ficha_digital_web_view(request, codigo=None):
+def ficha_digital_web_view(request, codigo=None, requiere_sesion_qr: bool = False):
     """
     Vista web de la Ficha Digital Consolidada por Lote (HU-17 / SCRUM-168).
-    Cualquier interesado (con o sin sesión) puede consultarla por enlace, catálogo o QR,
-    siempre que el lote esté activo, su QR activo y su visibilidad lo permita.
+    Cualquier interesado puede consultarla desde el catálogo cuando el lote y su
+    visibilidad lo permiten; en las rutas de escaneo QR (`/trazabilidad/lote/...`)
+    exige sesión iniciada y redirige al login si el visitante es anónimo.
     """
+    redir = _redirigir_login_si_qr_sin_sesion(request, requiere_sesion_qr)
+    if redir is not None:
+        return redir
+
     if not codigo or not str(codigo).strip():
         return render(request, "fincas/ficha_digital_error.html", {"codigo": ""}, status=400)
 
@@ -1654,14 +1671,19 @@ def ficha_digital_web_view(request, codigo=None):
 
 
 @limitar_consultas_publicas
-def escanear_qr_web_view(request, identificador=None):
+def escanear_qr_web_view(request, identificador=None, requiere_sesion_qr: bool = False):
     """
     Vista web de acceso directo y escaneo de código QR hacia la Ficha Digital
     (HU18-ST3 / SCRUM-177, HU18-ST4 / SCRUM-178).
     Ruta: /trazabilidad/qr/<identificador>/ y /fincas/qr/<identificador>/
-    Resuelve el lote asociado al QR (sin crear registros nuevos), evalúa el acceso y
+    Exige sesión iniciada en rutas QR (redirigiendo al login si es anónimo),
+    resuelve el lote asociado al QR (sin crear registros nuevos), evalúa el acceso y
     renderiza la ficha, registrando la auditoría de escaneo.
     """
+    redir = _redirigir_login_si_qr_sin_sesion(request, requiere_sesion_qr)
+    if redir is not None:
+        return redir
+
     if not identificador or not str(identificador).strip():
         return render(
             request,

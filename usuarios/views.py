@@ -354,13 +354,26 @@ def login_view(request: HttpRequest) -> HttpResponse:
     URL Web: /login/
     Alias API: /api/auth/login
     """
+    next_crudo = request.GET.get("next") or request.POST.get("next") or ""
+    next_seguro = next_crudo
+    if next_seguro and "/" in next_seguro and not url_has_allowed_host_and_scheme(
+        next_seguro, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        next_seguro = ""
+
+    def _render_login(**extra):
+        contexto = {"next": next_seguro, **extra}
+        return render(request, "usuarios/login.html", contexto)
+
     if request.user.is_authenticated and request.method == "GET":
+        if next_seguro:
+            return redirect(next_seguro)
         if request.session.get("rol") == "COMPRADOR":
             return redirect("catalogo")
         return redirect("home")
 
     if request.method == "GET":
-        return render(request, "usuarios/login.html")
+        return _render_login()
 
     if request.method != "POST":
         return HttpResponse("Método no permitido", status=405)
@@ -386,13 +399,13 @@ def login_view(request: HttpRequest) -> HttpResponse:
         if is_json_request:
             return JsonResponse({"error": error_msg}, status=400)
         messages.error(request, error_msg)
-        return render(request, "usuarios/login.html", {"email": correo})
+        return _render_login(email=correo)
 
     def _fallo_generico(status=401):
         if is_json_request:
             return JsonResponse({"error": _LOGIN_ERROR_GENERICO}, status=status)
         messages.error(request, _LOGIN_ERROR_GENERICO)
-        return render(request, "usuarios/login.html", {"email": correo})
+        return _render_login(email=correo)
 
     from .security import (
         verificar_cuenta_bloqueada,
@@ -411,7 +424,7 @@ def login_view(request: HttpRequest) -> HttpResponse:
                 "minutos_restantes": minutos_restantes,
             }, status=403)
         messages.error(request, msg_bloqueo)
-        return render(request, "usuarios/login.html", {"email": correo})
+        return _render_login(email=correo)
 
     # 2. Verificación de credenciales: solo Supabase Auth.
     try:
@@ -432,14 +445,14 @@ def login_view(request: HttpRequest) -> HttpResponse:
                     "minutos_restantes": reg_fallo.tiempo_restante_minutos(),
                 }, status=403)
             messages.error(request, msg_bloqueo)
-            return render(request, "usuarios/login.html", {"email": correo})
+            return _render_login(email=correo)
 
         if exc.code in ("over_request_rate_limit", "too_many_requests"):
             error_msg = "Demasiados intentos. Intente de nuevo en unos minutos."
             if is_json_request:
                 return JsonResponse({"error": error_msg}, status=429)
             messages.error(request, error_msg)
-            return render(request, "usuarios/login.html", {"email": correo})
+            return _render_login(email=correo)
             
         return _fallo_generico()
     except (AuthError, RuntimeError) as exc:
@@ -448,7 +461,7 @@ def login_view(request: HttpRequest) -> HttpResponse:
         if is_json_request:
             return JsonResponse({"error": error_msg}, status=503)
         messages.error(request, error_msg)
-        return render(request, "usuarios/login.html", {"email": correo})
+        return _render_login(email=correo)
 
     if auth_response.user is None:
         quedo_bloqueado, reg_fallo = registrar_intento_fallido(correo, request=request)
@@ -466,14 +479,14 @@ def login_view(request: HttpRequest) -> HttpResponse:
         if is_json_request:
             return JsonResponse({"error": error_msg}, status=500)
         messages.error(request, error_msg)
-        return render(request, "usuarios/login.html", {"email": correo})
+        return _render_login(email=correo)
 
     if not usuario.activo:
         error_msg = "Esta cuenta de usuario se encuentra inactiva. Contacte al administrador."
         if is_json_request:
             return JsonResponse({"error": error_msg}, status=403)
         messages.error(request, error_msg)
-        return render(request, "usuarios/login.html", {"email": correo})
+        return _render_login(email=correo)
 
     # 3. Sincronizar la fila "espejo" en auth_user (solo para el framework
     #    de sesiones de Django). Se identifica por el UUID de Supabase, no
@@ -527,13 +540,9 @@ def login_view(request: HttpRequest) -> HttpResponse:
             status=200,
         )
 
-    next_url = request.GET.get("next") or request.POST.get("next")
     # Solo se acepta volver a una ruta de este mismo sitio: un `next` apuntando a otro dominio
     # (p. ej. ?next=https://sitio-malicioso) convertiría el login en una redirección abierta.
-    if next_url and "/" in next_url and not url_has_allowed_host_and_scheme(
-        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-    ):
-        next_url = None
+    next_url = next_seguro
     if not next_url:
         # HU22: el comprador cae directo en el catalogo comercial (vista tipo
         # marketplace) en lugar del home generico; el resto de roles sigue
