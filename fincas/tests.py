@@ -6940,8 +6940,13 @@ class FichaDigitalWebTests(TestCase):
         self.assertIn("Geisha Especial", content)
 
     def test_vista_web_por_ruta_raiz_trazabilidad(self):
-        """GET /trazabilidad/lote/<codigo>/ responde igualmente 200 OK."""
+        """GET /trazabilidad/lote/<codigo>/ exige sesión (302 a login) y con sesión responde 200 OK."""
         url = reverse("trazabilidad_lote_publica_root", kwargs={"codigo": self.lote.codigo})
+        anon = self.client.get(url)
+        self.assertEqual(anon.status_code, 302)
+        self.assertIn(reverse("login"), anon.url)
+
+        _iniciar_sesion_comprador(self.client)
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "fincas/ficha_digital.html")
@@ -8585,8 +8590,13 @@ class CodigoQRConsultaFichaTests(TestCase):
         self.assertEqual(ficha["finca"]["nombre"], "Hacienda San Isidro QR")
 
     def test_vista_web_escanear_qr_exitoso_200_ok_y_template(self):
-        """Verifica que GET /trazabilidad/qr/<identificador>/ responda 200 OK y renderice la ficha digital."""
+        """Verifica que GET /trazabilidad/qr/<identificador>/ redirija a login si es anónimo y responda 200 OK con sesión."""
         url = reverse("trazabilidad_qr_web", kwargs={"identificador": "QR-LOTCONSULTA01"})
+        anon = self.client.get(url)
+        self.assertEqual(anon.status_code, 302)
+        self.assertIn(reverse("login"), anon.url)
+
+        _iniciar_sesion_comprador(self.client)
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
@@ -8599,7 +8609,8 @@ class CodigoQRConsultaFichaTests(TestCase):
         self.assertContains(response, "QR Certificado Activo")
 
     def test_vista_web_escanear_qr_registra_auditoria_en_bitacora(self):
-        """Verifica que el escaneo web registre auditoría en BitacoraFichaDigital con canal escaneo_qr."""
+        """Verifica que el escaneo web con sesión registre auditoría en BitacoraFichaDigital con canal escaneo_qr."""
+        _iniciar_sesion_comprador(self.client)
         url = reverse("trazabilidad_qr_web", kwargs={"identificador": "QR-LOTCONSULTA01"})
         self.client.get(url)
 
@@ -8613,7 +8624,8 @@ class CodigoQRConsultaFichaTests(TestCase):
         self.assertEqual(registro.detalles.get("identificador_qr"), "QR-LOTCONSULTA01")
 
     def test_vista_web_escanear_qr_no_encontrado_responde_404_con_template_error(self):
-        """Verifica que consultar un QR inexistente responda 404 y use ficha_digital_error.html."""
+        """Verifica que consultar un QR inexistente con sesión responda 404 y use ficha_digital_error.html."""
+        _iniciar_sesion_comprador(self.client)
         url = reverse("trazabilidad_qr_web", kwargs={"identificador": "QR-DESCONOCIDO"})
         response = self.client.get(url)
 
@@ -8834,11 +8846,16 @@ class CodigoQRControlVisibilidadTests(TestCase):
         self.assertTrue(sanitizada_propietario["es_propietario"])
 
     def test_web_escanear_qr_publica_acceso_anonimo_exitoso(self):
-        """GET /trazabilidad/qr/<identificador>/ con QR PUBLICA responde 200 OK y plantilla ficha_digital.html."""
+        """GET /trazabilidad/qr/<identificador>/ con QR PUBLICA redirige al login si es anónimo y responde 200 OK con sesión."""
         self.qr.nivel_visibilidad = CodigoQRLote.VISIBILIDAD_PUBLICA
         self.qr.save()
 
         url = reverse("trazabilidad_qr_web", kwargs={"identificador": self.qr.identificador})
+        anon = self.client.get(url)
+        self.assertEqual(anon.status_code, 302)
+        self.assertIn(reverse("login"), anon.url)
+
+        _iniciar_sesion_comprador(self.client)
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
@@ -8846,11 +8863,16 @@ class CodigoQRControlVisibilidadTests(TestCase):
         self.assertContains(response, self.lote.codigo)
 
     def test_web_escanear_qr_privada_anonimo_retorna_403_pantalla_privada(self):
-        """GET /trazabilidad/qr/<identificador>/ con QR PRIVADA y anónimo responde 403 y plantilla ficha_digital_privada.html."""
+        """GET /trazabilidad/qr/<identificador>/ con QR PRIVADA redirige a anónimo al login y retorna 403 a terceros con sesión."""
         self.qr.nivel_visibilidad = CodigoQRLote.VISIBILIDAD_PRIVADA
         self.qr.save()
 
         url = reverse("trazabilidad_qr_web", kwargs={"identificador": self.qr.identificador})
+        anon = self.client.get(url)
+        self.assertEqual(anon.status_code, 302)
+        self.assertIn(reverse("login"), anon.url)
+
+        _iniciar_sesion_comprador(self.client)
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 403)
@@ -9463,9 +9485,15 @@ class CodigoQRCertificacionUnicidadE2ETests(TestCase):
         self.assertEqual(self.qr.identificador, "QR-LOTCERT01")
         self.assertEqual(self.qr.nivel_visibilidad, CodigoQRLote.VISIBILIDAD_PUBLICA)
 
-        # Fase 2: Escaneo Web Público
+        # Fase 2: Escaneo Web (anónimo va a login; con sesión ve ficha)
         url_scan_web = reverse("trazabilidad_qr_web", kwargs={"identificador": self.qr.identificador})
-        resp_web = self.client.get(url_scan_web)
+        resp_anon = self.client.get(url_scan_web)
+        self.assertEqual(resp_anon.status_code, 302)
+        self.assertIn(reverse("login"), resp_anon.url)
+
+        cliente_comprador = Client()
+        _iniciar_sesion_comprador(cliente_comprador)
+        resp_web = cliente_comprador.get(url_scan_web)
         self.assertEqual(resp_web.status_code, 200)
         self.assertTemplateUsed(resp_web, "fincas/ficha_digital.html")
 
@@ -9486,11 +9514,15 @@ class CodigoQRCertificacionUnicidadE2ETests(TestCase):
         self.qr.refresh_from_db()
         self.assertEqual(self.qr.nivel_visibilidad, CodigoQRLote.VISIBILIDAD_PRIVADA)
 
-        # Validación de bloqueo a anónimos
+        # Validación de bloqueo a anónimos (redirige al login) y a terceros con sesión (403)
         cliente_anonimo = Client()
         resp_anon_web = cliente_anonimo.get(url_scan_web)
-        self.assertEqual(resp_anon_web.status_code, 403)
-        self.assertTemplateUsed(resp_anon_web, "fincas/ficha_digital_privada.html")
+        self.assertEqual(resp_anon_web.status_code, 302)
+        self.assertIn(reverse("login"), resp_anon_web.url)
+
+        resp_tercero_web = cliente_comprador.get(url_scan_web)
+        self.assertEqual(resp_tercero_web.status_code, 403)
+        self.assertTemplateUsed(resp_tercero_web, "fincas/ficha_digital_privada.html")
 
         resp_anon_api = cliente_anonimo.get(url_scan_api)
         self.assertEqual(resp_anon_api.status_code, 403)
