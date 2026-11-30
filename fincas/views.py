@@ -3044,13 +3044,18 @@ def _resolver_rol_usuario_request(request) -> str:
     return ""
 
 
+# El dashboard analítico es solo para la asociación y el administrador. El productor y el comprador
+# no lo ven aunque la tabla de permisos (Supabase) todavía se lo conceda: el rol se exige aquí también.
+_ROLES_CON_DASHBOARD = ("ADMINISTRADOR", "SUPERADMIN", "ASOCIACION")
+
+
 def _verificar_permiso_dashboard(rol_actual: str) -> bool:
     """
-    Verifica si el rol cuenta con el permiso 'indicadores.ver_dashboard'.
-    Maneja excepciones de base de datos en entornos de prueba con fallback
-    a los roles autorizados canónicos: ADMINISTRADOR, ASOCIACION y PRODUCTOR.
+    Autoriza el acceso al dashboard: solo ADMINISTRADOR y ASOCIACION, y esta última además debe tener
+    el permiso 'indicadores.ver_dashboard'. Cualquier otro rol (productor, comprador, operario,
+    consulta pública) queda fuera sin importar lo que diga la tabla de permisos.
     """
-    if not rol_actual:
+    if not rol_actual or rol_actual not in _ROLES_CON_DASHBOARD:
         return False
     if rol_actual in ("ADMINISTRADOR", "SUPERADMIN"):
         return True
@@ -3058,7 +3063,7 @@ def _verificar_permiso_dashboard(rol_actual: str) -> bool:
         return bool(usuarios_permissions.usuario_tiene_permiso(rol_actual, "indicadores.ver_dashboard"))
     except Exception:
         # Fallback para SQLite / entornos donde la tabla Supabase rol_permisos no esté migrada
-        return rol_actual in ("ADMINISTRADOR", "ASOCIACION", "PRODUCTOR")
+        return True
 
 
 @api_view(["GET"])

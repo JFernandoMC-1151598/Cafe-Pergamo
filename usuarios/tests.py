@@ -1349,7 +1349,7 @@ MATRIZ_RBAC_VIGENTE = {
         "busqueda_global.usar", "catalogo.publicar_lote", "catalogo.ver_publico",
         "catalogos_maestros.consultar", "cosechas.consultar", "cosechas.crear",
         "ficha_digital.ver_completa", "ficha_digital.ver_publica", "fincas.actualizar",
-        "fincas.consultar", "fincas.crear", "indicadores.ver_dashboard", "lotes.cambiar_estado",
+        "fincas.consultar", "fincas.crear", "lotes.cambiar_estado",
         "lotes.consultar", "lotes.crear", "negociaciones.gestionar", "perfil.editar_propio",
         "perfil.ver_propio", "productores.actualizar", "productores.consultar", "productores.crear",
         "reportes.generar", "trazabilidad.registrar_calidad", "trazabilidad.registrar_etapa",
