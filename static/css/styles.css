@@ -2540,3 +2540,41 @@ main {
 /* Botones de acción de una fila: se acomodan en varias líneas en vez de desbordar la tabla. */
 .pg-acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; max-width: 250px; margin-left: auto; }
 .pg-acciones .btn { border-radius: 999px; padding: 0.25rem 0.7rem; font-size: 0.78rem; font-weight: 600; }
+
+/* Buscador global de la barra: entre 1200 y 1799 px se oculta el botón "Buscar" (Enter envía el
+   formulario) para que el campo muestre su texto; en la barra densa del administrador se conserva. */
+@media (min-width: 1200px) and (max-width: 1799.98px) {
+    .navbar-pergamo:not(.navbar-denso) form[role="search"] .btn { display: none; }
+    .navbar-pergamo:not(.navbar-denso) form[role="search"] { min-width: 200px; }
+    .navbar-pergamo form[role="search"] .form-control { font-size: 0.82rem; }
+}
+
+/* Contador dentro de las pestañas del kit (búsqueda global) */
+.pg-tab .pg-tab-conteo {
+    margin-left: 0.5rem; min-width: 1.5rem; text-align: center;
+    background: #F1E6E4; color: var(--pergamo-primary);
+    border-radius: 999px; padding: 0.05rem 0.5rem; font-size: 0.72rem; font-weight: 700;
+}
+.pg-tab.activa .pg-tab-conteo { background: rgba(255, 255, 255, 0.22); color: #FFFFFF; }
+
+/* ---- Detalle del lote: cabeceras de tarjeta, migas sobre el hero y alerta de trazabilidad ---- */
+.pg-card-cabecera { background: #FFFFFF; padding: 1.3rem 1.6rem; border-bottom: 1px solid var(--pergamo-border); }
+.pg-titulo-lote { color: var(--pergamo-primary); }
+.pg-ico { color: var(--pergamo-accent); }
+.pg-ico-alerta { color: #C48A1A; }
+.pg-icono-lote {
+    width: 48px; height: 48px; border-radius: 1rem; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--pergamo-secondary); color: #FFFFFF; font-size: 1.4rem;
+}
+.pg-card-alerta { border: 1.5px solid #E7C16B; }
+.pg-card-cabecera-alerta { background: #FFF4D6; border-bottom-color: #F0D9A0; }
+.pg-migas { --bs-breadcrumb-divider-color: rgba(255, 255, 255, 0.55); --bs-breadcrumb-item-active-color: rgba(255, 255, 255, 0.8); font-size: 0.9rem; }
+.pg-migas a { color: #F1CAA3; }
+.pg-migas a:hover { color: #FFFFFF; }
+
+/* Campo de la búsqueda global: sin bordes internos ni la "x" nativa (ya hay un botón de limpiar) */
+.busqueda-form .input-group > .form-control,
+.busqueda-form .input-group > .input-group-text,
+.busqueda-form .input-group > .btn { border: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
+.busqueda-form input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }

@@ -5,140 +5,48 @@
 
 {% block extra_css %}
 <style>
-    /* Estilos personalizados del Dashboard de Indicadores - Café Pérgamo */
-    .dashboard-hero {
-        background: linear-gradient(135deg, #2B1810 0%, #4A2C2A 50%, #1B381E 100%) !important;
-        color: #ffffff !important;
-        border-radius: 1rem;
-        padding: 2rem 2.25rem;
-        box-shadow: 0 10px 25px rgba(43, 24, 16, 0.15);
-        margin-bottom: 2rem;
-    }
-
+    /* Dashboard de Indicadores (HU-26): detalles propios sobre el kit de diseño pg-*. */
     .kpi-card {
-        background: #ffffff;
-        border-radius: 1rem;
-        border: 1px solid rgba(0, 0, 0, 0.08);
-        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.03);
+        background: #FFFFFF;
+        border-radius: 1.25rem;
+        border: 1px solid var(--pergamo-border);
+        box-shadow: 0 12px 30px rgba(43, 24, 16, 0.08);
         transition: transform 0.2s ease, box-shadow 0.2s ease;
         overflow: hidden;
         position: relative;
     }
-
-    .kpi-card:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 8px 25px rgba(0, 0, 0, 0.08);
-    }
-
-    .kpi-accent-trazabilidad {
-        border-left: 5px solid #1B381E !important;
-    }
-
-    .kpi-accent-comercial {
-        border-left: 5px solid #990000 !important;
-    }
-
-    .kpi-accent-calidad {
-        border-left: 5px solid #B8860B !important;
-    }
-
-    .kpi-accent-ingresos {
-        border-left: 5px solid #2E7D32 !important;
-    }
-
+    .kpi-card:hover { transform: translateY(-3px); box-shadow: 0 16px 36px rgba(43, 24, 16, 0.13); }
+    .kpi-accent-trazabilidad { border-left: 5px solid var(--pergamo-secondary) !important; }
+    .kpi-accent-comercial { border-left: 5px solid var(--pergamo-primary) !important; }
+    .kpi-accent-calidad { border-left: 5px solid var(--pergamo-accent) !important; }
+    .kpi-accent-ingresos { border-left: 5px solid #5E8C4A !important; }
     .kpi-icon-wrapper {
-        width: 52px;
-        height: 52px;
-        border-radius: 12px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 1.5rem;
+        width: 52px; height: 52px; border-radius: 1rem;
+        display: flex; align-items: center; justify-content: center; font-size: 1.5rem;
     }
-
-    .kpi-icon-trazabilidad {
-        background-color: rgba(27, 56, 30, 0.12);
-        color: #1B381E;
-    }
-
-    .kpi-icon-comercial {
-        background-color: rgba(153, 0, 0, 0.12);
-        color: #990000;
-    }
-
-    .kpi-icon-calidad {
-        background-color: rgba(184, 134, 11, 0.15);
-        color: #B8860B;
-    }
-
-    .kpi-icon-ingresos {
-        background-color: rgba(46, 125, 50, 0.12);
-        color: #2E7D32;
-    }
-
+    .kpi-icon-trazabilidad { background-color: #E3F0E1; color: var(--pergamo-secondary); }
+    .kpi-icon-comercial { background-color: #F1E6E4; color: var(--pergamo-primary); }
+    .kpi-icon-calidad { background-color: #F8EBD7; color: #8A5A1E; }
+    .kpi-icon-ingresos { background-color: #E3F0E1; color: #3F6B30; }
     .chart-card {
-        background: #ffffff;
-        border-radius: 1rem;
-        border: 1px solid rgba(0, 0, 0, 0.08);
-        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.03);
+        background: #FFFFFF;
+        border-radius: 1.5rem;
+        border: 1px solid var(--pergamo-border);
+        box-shadow: 0 18px 44px rgba(43, 24, 16, 0.08);
         height: 100%;
     }
-
-    .chart-container-box {
-        position: relative;
-        height: 280px;
-        width: 100%;
-    }
-
-    .filter-card {
-        background: #ffffff;
-        border-radius: 1rem;
-        border: 1px solid rgba(0, 0, 0, 0.08);
-        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.03);
-    }
-
-    .btn-pergamo-action {
-        background-color: #4A2C2A;
-        color: #ffffff;
-        border: none;
-        transition: background-color 0.2s ease;
-    }
-
-    .btn-pergamo-action:hover {
-        background-color: #2B1810;
-        color: #ffffff;
-    }
-
+    .chart-container-box { position: relative; height: 280px; width: 100%; }
+    .pg-texto-marca { color: var(--pergamo-primary); }
     .dashboard-loading-overlay {
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        background: rgba(255, 255, 255, 0.75);
-        backdrop-filter: blur(2px);
-        z-index: 20;
-        display: none;
-        align-items: center;
-        justify-content: center;
-        border-radius: 1rem;
+        position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+        background: rgba(255, 255, 255, 0.75); backdrop-filter: blur(2px);
+        z-index: 20; display: none; align-items: center; justify-content: center; border-radius: 1.5rem;
     }
-
     @media print {
-        .navbar, .footer-pergamo, .filter-card, .btn-action-no-print {
-            display: none !important;
-        }
-        .dashboard-hero {
-            background: #2B1810 !important;
-            color: #ffffff !important;
-            box-shadow: none !important;
-            padding: 1.5rem !important;
-        }
-        .kpi-card, .chart-card {
-            box-shadow: none !important;
-            border: 1px solid #ddd !important;
-            page-break-inside: avoid;
-        }
+        .navbar, .footer-pergamo, .pg-filtros, .btn-action-no-print { display: none !important; }
+        .pg-hero { background: #2B1810 !important; padding: 1.5rem 0 !important; }
+        .pg-main { margin-top: 0 !important; }
+        .kpi-card, .chart-card { box-shadow: none !important; border: 1px solid #ddd !important; page-break-inside: avoid; }
     }
 </style>
 {% endblock %}
@@ -146,11 +54,49 @@
 {% block messages %}{% endblock %}
 
 {% block content %}
-<div class="container py-4">
+<section class="pg-hero">
+    <div class="container">
+        <div class="pg-hero-fila">
+            <div style="flex: 1 1 520px; min-width: 0;">
+                <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                    <span class="pg-eyebrow"><i class="bi bi-speedometer2"></i> HU-26 · Analítica oficial</span>
+                    {% if rol_actual == "ASOCIACION" %}
+                    <span class="pg-eyebrow"><i class="bi bi-people-fill"></i> Asociación caficultora</span>
+                    {% elif rol_actual == "PRODUCTOR" %}
+                    <span class="pg-eyebrow"><i class="bi bi-person-badge-fill"></i> Productor cafetero</span>
+                    {% elif rol_actual == "ADMINISTRADOR" or user.is_superuser %}
+                    <span class="pg-eyebrow"><i class="bi bi-shield-lock-fill"></i> Administrador general</span>
+                    {% else %}
+                    <span class="pg-eyebrow">{{ rol_actual }}</span>
+                    {% endif %}
+                </div>
+                <h1 class="pg-hero-titulo">Dashboard de Trazabilidad y Comercialización</h1>
+                <p class="pg-hero-texto">
+                    Monitoreo en tiempo real de etapas de beneficio, calidad sensorial SCA, volumen producido e ingresos comerciales de Café Pérgamo en Norte de Santander.
+                </p>
+            </div>
+            <div class="btn-action-no-print">
+                <div class="pg-hero-acciones justify-content-lg-end">
+                    <button id="btnRefrescarDashboard" class="btn pg-boton-claro" title="Recargar indicadores en tiempo real">
+                        <i class="bi bi-arrow-clockwise me-1" id="iconoRefrescar"></i> Actualizar
+                    </button>
+                    <button onclick="window.print()" class="btn btn-outline-light rounded-pill px-4 fw-semibold" title="Imprimir o exportar reporte formal a PDF">
+                        <i class="bi bi-printer me-1"></i> Exportar / Imprimir
+                    </button>
+                </div>
+                <div class="mt-2 small text-lg-end" style="color: rgba(255,255,255,0.7);">
+                    <i class="bi bi-clock me-1"></i> Última sincronización: <span id="lblUltimaSincronizacion">En vivo</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="container pg-main">
 
     <!-- Notificaciones Flash locales de la vista -->
     {% if messages %}
-    <div class="mb-4">
+    <div class="pg-espacio">
         {% for message in messages %}
         <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm" role="alert">
             {{ message }}
@@ -160,61 +106,12 @@
     </div>
     {% endif %}
 
-    <!-- Encabezado Institucional (Hero Banner) -->
-    <section class="dashboard-hero position-relative">
-        <div class="row align-items-center g-3">
-            <div class="col-12 col-lg-8">
-                <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
-                    <span class="badge bg-white text-dark fw-bold px-3 py-2 rounded-pill shadow-sm">
-                        <i class="bi bi-speedometer2 text-danger me-1"></i> HU-26 · Analítica Oficial
-                    </span>
-                    {% if rol_actual == "ASOCIACION" %}
-                    <span class="badge bg-success text-white px-3 py-2 rounded-pill">
-                        <i class="bi bi-people-fill me-1"></i> Asociación Caficultora
-                    </span>
-                    {% elif rol_actual == "PRODUCTOR" %}
-                    <span class="badge bg-primary text-white px-3 py-2 rounded-pill">
-                        <i class="bi bi-person-badge-fill me-1"></i> Productor Cafetero
-                    </span>
-                    {% elif rol_actual == "ADMINISTRADOR" or user.is_superuser %}
-                    <span class="badge bg-secondary text-white px-3 py-2 rounded-pill">
-                        <i class="bi bi-shield-lock-fill me-1"></i> Administrador General
-                    </span>
-                    {% else %}
-                    <span class="badge bg-dark text-white px-3 py-2 rounded-pill">
-                        {{ rol_actual }}
-                    </span>
-                    {% endif %}
-                </div>
-                <h1 class="h2 fw-bold text-white mb-2">
-                    Dashboard de Trazabilidad y Comercialización
-                </h1>
-                <p class="text-white-50 mb-0 fs-6">
-                    Monitoreo en tiempo real de etapas de beneficio, calidad sensorial SCA, volumen producido e ingresos comerciales de Café Pérgamo en Norte de Santander.
-                </p>
-            </div>
-            <div class="col-12 col-lg-4 text-lg-end btn-action-no-print">
-                <div class="d-flex flex-wrap gap-2 justify-content-lg-end">
-                    <button id="btnRefrescarDashboard" class="btn btn-light fw-semibold shadow-sm" title="Recargar indicadores en tiempo real">
-                        <i class="bi bi-arrow-clockwise me-1" id="iconoRefrescar"></i> Actualizar
-                    </button>
-                    <button onclick="window.print()" class="btn btn-outline-light fw-semibold" title="Imprimir o exportar reporte formal a PDF">
-                        <i class="bi bi-printer me-1"></i> Exportar / Imprimir
-                    </button>
-                </div>
-                <div class="mt-2 text-white-50 small">
-                    <i class="bi bi-clock me-1"></i> Última sincronización: <span id="lblUltimaSincronizacion">En vivo</span>
-                </div>
-            </div>
-        </div>
-    </section>
-
     <!-- Barra de Filtros Interactivos Multicriterio -->
-    <section class="filter-card p-3 p-md-4 mb-4 position-relative">
-        <form id="formFiltrosDashboard" method="GET" action="{% url 'dashboard_indicadores' %}" class="row g-3 align-items-end">
+    <section class="pg-card pg-filtros pg-espacio position-relative">
+        <form id="formFiltrosDashboard" method="GET" action="{% url 'dashboard_indicadores' %}" class="pg-card-cuerpo row g-3 align-items-end">
             <div class="col-12 col-sm-6 col-lg-3">
-                <label for="filtroMunicipio" class="form-label small fw-bold text-muted mb-1">
-                    <i class="bi bi-geo-alt-fill text-danger me-1"></i> Municipio
+                <label for="filtroMunicipio" class="pg-label mb-1">
+                    <i class="bi bi-geo-alt-fill pg-ico me-1"></i> Municipio
                 </label>
                 <select name="municipio_id" id="filtroMunicipio" class="form-select form-select-sm">
                     <option value="">Todos los municipios</option>
@@ -227,8 +124,8 @@
             </div>
 
             <div class="col-12 col-sm-6 col-lg-3">
-                <label for="filtroFinca" class="form-label small fw-bold text-muted mb-1">
-                    <i class="bi bi-house-door-fill text-success me-1"></i> Predio / Finca
+                <label for="filtroFinca" class="pg-label mb-1">
+                    <i class="bi bi-house-door-fill pg-ico me-1"></i> Predio / Finca
                 </label>
                 <select name="finca_id" id="filtroFinca" class="form-select form-select-sm">
                     <option value="">Todas las fincas</option>
@@ -241,8 +138,8 @@
             </div>
 
             <div class="col-12 col-sm-6 col-lg-2">
-                <label for="filtroVariedad" class="form-label small fw-bold text-muted mb-1">
-                    <i class="bi bi-flower3 text-warning me-1"></i> Variedad
+                <label for="filtroVariedad" class="pg-label mb-1">
+                    <i class="bi bi-flower3 pg-ico me-1"></i> Variedad
                 </label>
                 <select name="variedad_id" id="filtroVariedad" class="form-select form-select-sm">
                     <option value="">Todas las variedades</option>
@@ -255,8 +152,8 @@
             </div>
 
             <div class="col-12 col-sm-6 col-lg-2">
-                <label for="filtroEstadoComercial" class="form-label small fw-bold text-muted mb-1">
-                    <i class="bi bi-tag-fill text-info me-1"></i> Estado Comercial
+                <label for="filtroEstadoComercial" class="pg-label mb-1">
+                    <i class="bi bi-tag-fill pg-ico me-1"></i> Estado Comercial
                 </label>
                 <select name="estado_comercial" id="filtroEstadoComercial" class="form-select form-select-sm">
                     <option value="">Todos los estados</option>
@@ -270,7 +167,7 @@
 
             <div class="col-12 col-lg-2">
                 <div class="d-flex gap-2">
-                    <button type="submit" class="btn btn-pergamo-action btn-sm flex-grow-1 fw-semibold" id="btnAplicarFiltros">
+                    <button type="submit" class="btn btn-pergamo btn-sm flex-grow-1 fw-semibold" id="btnAplicarFiltros">
                         <i class="bi bi-funnel-fill me-1"></i> Filtrar
                     </button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" id="btnLimpiarFiltros" title="Restablecer filtros">
@@ -310,7 +207,7 @@
                             {{ metricas.resumen_general.total_lotes }}
                         </h2>
                         <p class="small text-muted mb-0">
-                            <i class="bi bi-qr-code text-success me-1"></i>
+                            <i class="bi bi-qr-code pg-ico me-1"></i>
                             <span id="kpiLotesConQR">{{ metricas.indicadores_trazabilidad.lotes_con_qr }}</span> con Código QR
                         </p>
                     </div>
@@ -329,7 +226,7 @@
                             {{ metricas.indicadores_comercializacion.volumen_total_producido_kg|floatformat:1 }} kg
                         </h2>
                         <p class="small text-muted mb-0">
-                            <i class="bi bi-check-circle text-primary me-1"></i>
+                            <i class="bi bi-check-circle pg-ico me-1"></i>
                             <span id="kpiVolumenDisponible">{{ metricas.indicadores_comercializacion.volumen_disponible_catalogo_kg|floatformat:1 }}</span> kg disponibles
                         </p>
                     </div>
@@ -348,7 +245,7 @@
                             {{ metricas.indicadores_comercializacion.volumen_vendido_kg|floatformat:1 }} kg
                         </h2>
                         <p class="small text-muted mb-0">
-                            <i class="bi bi-receipt text-danger me-1"></i>
+                            <i class="bi bi-receipt pg-ico me-1"></i>
                             <span id="kpiTotalVentas">{{ metricas.indicadores_comercializacion.total_ventas_concretadas }}</span> ventas liquidadas
                         </p>
                     </div>
@@ -367,7 +264,7 @@
                             ${{ metricas.indicadores_comercializacion.ingresos_totales_cop|floatformat:0 }}
                         </h2>
                         <p class="small text-muted mb-0">
-                            <i class="bi bi-tag text-success me-1"></i>
+                            <i class="bi bi-tag pg-ico me-1"></i>
                             Promedio: $<span id="kpiPrecioPromedio">{{ metricas.indicadores_comercializacion.precio_promedio_kg_cop|floatformat:0 }}</span> / kg
                         </p>
                     </div>
@@ -408,7 +305,7 @@
                             {{ metricas.indicadores_trazabilidad.puntaje_sca_promedio }} <span class="fs-6 fw-normal text-muted">pts</span>
                         </h2>
                         <p class="small text-muted mb-0">
-                            <i class="bi bi-cup-hot text-warning me-1"></i>
+                            <i class="bi bi-cup-hot pg-ico me-1"></i>
                             <span id="kpiLotesEvaluados">{{ metricas.indicadores_trazabilidad.lotes_con_evaluacion_calidad }}</span> lotes evaluados
                         </p>
                     </div>
@@ -463,7 +360,7 @@
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <div>
                                 <h3 class="h5 fw-bold text-dark mb-0">
-                                    <i class="bi bi-pie-chart-fill text-success me-2"></i>Distribución por Etapa de Beneficio
+                                    <i class="bi bi-pie-chart-fill pg-ico me-2"></i>Distribución por Etapa de Beneficio
                                 </h3>
                                 <small class="text-muted">Lotes en Cosecha, Despulpado, Fermentación, Lavado y Secado</small>
                             </div>
@@ -480,7 +377,7 @@
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <div>
                                 <h3 class="h5 fw-bold text-dark mb-0">
-                                    <i class="bi bi-bar-chart-fill text-danger me-2"></i>Volumen por Variedad Botánica
+                                    <i class="bi bi-bar-chart-fill pg-ico me-2"></i>Volumen por Variedad Botánica
                                 </h3>
                                 <small class="text-muted">Kilogramos vendidos vs. disponibles en catálogo</small>
                             </div>
@@ -497,7 +394,7 @@
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <div>
                                 <h3 class="h5 fw-bold text-dark mb-0">
-                                    <i class="bi bi-tags-fill text-primary me-2"></i>Estado Comercial de Lotes
+                                    <i class="bi bi-tags-fill pg-ico me-2"></i>Estado Comercial de Lotes
                                 </h3>
                                 <small class="text-muted">Proporción de inventario disponible, negociado y vendido</small>
                             </div>
@@ -514,7 +411,7 @@
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <div>
                                 <h3 class="h5 fw-bold text-dark mb-0">
-                                    <i class="bi bi-geo-fill text-warning me-2"></i>
+                                    <i class="bi bi-geo-fill pg-ico me-2"></i>
                                     {% if metricas.es_asociacion_o_admin %}Distribución por Municipio{% else %}Volumen por Finca Propia{% endif %}
                                 </h3>
                                 <small class="text-muted">Concentración de volumen y actividad productiva</small>
@@ -537,15 +434,15 @@
                     <div class="chart-card p-3 p-md-4">
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <h3 class="h5 fw-bold text-dark mb-0">
-                                <i class="bi bi-map-fill text-success me-2"></i>Desglose Regional por Municipio
+                                <i class="bi bi-map-fill pg-ico me-2"></i>Desglose Regional por Municipio
                             </h3>
-                            <span class="badge bg-light text-dark border">
+                            <span class="pg-pill pg-pill-off">
                                 {{ metricas.distribucion_regional|length }} municipios activos
                             </span>
                         </div>
                         <div class="table-responsive">
-                            <table class="table table-hover align-middle mb-0" id="tablaDesgloseRegional">
-                                <thead class="table-light small text-uppercase">
+                            <table class="table align-middle mb-0 pg-tabla pg-tabla-compacta" id="tablaDesgloseRegional">
+                                <thead>
                                     <tr>
                                         <th>Municipio</th>
                                         <th class="text-center">Lotes</th>
@@ -559,17 +456,17 @@
                                     {% for r in metricas.distribucion_regional %}
                                     <tr>
                                         <td class="fw-semibold">
-                                            <i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ r.municipio }}
+                                            <i class="bi bi-geo-alt-fill pg-ico me-1"></i>{{ r.municipio }}
                                         </td>
                                         <td class="text-center">
-                                            <span class="badge bg-secondary rounded-pill">{{ r.lotes }}</span>
+                                            <span class="pg-pill pg-pill-off">{{ r.total_lotes }}</span>
                                         </td>
-                                        <td class="text-end fw-semibold">{{ r.volumen_total_kg|floatformat:1 }} kg</td>
+                                        <td class="text-end fw-semibold">{{ r.volumen_producido_kg|floatformat:1 }} kg</td>
                                         <td class="text-end text-success fw-semibold">{{ r.volumen_vendido_kg|floatformat:1 }} kg</td>
                                         <td class="text-end fw-bold">${{ r.ingresos_totales_cop|floatformat:0 }}</td>
                                         <td class="text-center">
                                             {% if r.puntaje_sca_promedio > 0 %}
-                                            <span class="badge bg-warning text-dark">{{ r.puntaje_sca_promedio }} pts</span>
+                                            <span class="pg-pill pg-pill-alerta">{{ r.puntaje_sca_promedio }} pts</span>
                                             {% else %}
                                             <span class="text-muted small">—</span>
                                             {% endif %}
@@ -593,13 +490,13 @@
                     <div class="chart-card p-3 p-md-4">
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <h3 class="h5 fw-bold text-dark mb-0">
-                                <i class="bi bi-trophy-fill text-warning me-2"></i>Top Predios
+                                <i class="bi bi-trophy-fill pg-ico me-2"></i>Top Predios
                             </h3>
-                            <span class="badge bg-light text-dark border">Ranking</span>
+                            <span class="pg-pill pg-pill-off">Ranking</span>
                         </div>
                         <div class="table-responsive">
-                            <table class="table table-sm table-hover align-middle mb-0" id="tablaTopFincas">
-                                <thead class="table-light small text-uppercase">
+                            <table class="table align-middle mb-0 pg-tabla pg-tabla-compacta" id="tablaTopFincas">
+                                <thead>
                                     <tr>
                                         <th>Finca</th>
                                         <th class="text-center">Lotes</th>
@@ -610,13 +507,13 @@
                                     {% for f in metricas.indicadores_comercializacion.top_fincas %}
                                     <tr>
                                         <td>
-                                            <div class="fw-bold text-truncate" style="max-width: 140px;">{{ f.finca }}</div>
+                                            <div class="fw-bold text-truncate" style="max-width: 140px;">{{ f.nombre }}</div>
                                             <small class="text-muted">{{ f.municipio }}</small>
                                         </td>
                                         <td class="text-center">
-                                            <span class="badge bg-light text-dark border">{{ f.lotes }}</span>
+                                            <span class="pg-pill pg-pill-off">{{ f.total_lotes }}</span>
                                         </td>
-                                        <td class="text-end fw-semibold">{{ f.volumen_kg|floatformat:1 }} kg</td>
+                                        <td class="text-end fw-semibold">{{ f.volumen_producido_kg|floatformat:1 }} kg</td>
                                     </tr>
                                     {% empty %}
                                     <tr>
@@ -634,16 +531,16 @@
                     <div class="chart-card p-3 p-md-4">
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <h3 class="h5 fw-bold text-dark mb-0">
-                                <i class="bi bi-funnel-fill text-danger me-2"></i>Embudo de Negociaciones y Acuerdos
+                                <i class="bi bi-funnel-fill pg-ico me-2"></i>Embudo de Negociaciones y Acuerdos
                             </h3>
-                            <span class="badge bg-light text-dark border">
+                            <span class="pg-pill pg-pill-off">
                                 {{ metricas.indicadores_comercializacion.embudo_negociaciones.total }} acuerdos totales
                             </span>
                         </div>
                         <div class="row g-3">
                             <div class="col-6 col-md-3 text-center p-3 border-end">
                                 <span class="d-block text-muted small text-uppercase fw-bold">Solicitadas</span>
-                                <span class="h4 fw-bold text-primary" id="embudoSolicitadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.solicitada }}</span>
+                                <span class="h4 fw-bold pg-texto-marca" id="embudoSolicitadas">{{ metricas.indicadores_comercializacion.embudo_negociaciones.solicitada }}</span>
                             </div>
                             <div class="col-6 col-md-3 text-center p-3 border-end">
                                 <span class="d-block text-muted small text-uppercase fw-bold">En Trámite</span>
@@ -665,7 +562,7 @@
                     <div class="chart-card p-3 p-md-4">
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <h3 class="h5 fw-bold text-dark mb-0">
-                                <i class="bi bi-house-check-fill text-success me-2"></i>Mis Predios
+                                <i class="bi bi-house-check-fill pg-ico me-2"></i>Mis Predios
                             </h3>
                             <a href="{% url 'mis_fincas' %}" class="btn btn-outline-pergamo btn-sm">Ver todas</a>
                         </div>
@@ -673,10 +570,10 @@
                             {% for f in metricas.indicadores_comercializacion.top_fincas %}
                             <li class="list-group-item d-flex justify-content-between align-items-center px-0">
                                 <div>
-                                    <span class="fw-semibold">{{ f.finca }}</span>
+                                    <span class="fw-semibold">{{ f.nombre }}</span>
                                     <small class="d-block text-muted">{{ f.municipio }}</small>
                                 </div>
-                                <span class="badge bg-secondary rounded-pill">{{ f.volumen_kg|floatformat:1 }} kg</span>
+                                <span class="pg-pill pg-pill-off">{{ f.volumen_producido_kg|floatformat:1 }} kg</span>
                             </li>
                             {% empty %}
                             <li class="list-group-item text-muted text-center py-3">No hay predios asociados.</li>
