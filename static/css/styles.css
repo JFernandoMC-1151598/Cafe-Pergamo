@@ -575,10 +575,15 @@ main {
     border-left: 1px solid var(--pergamo-border);
 }
 
+/* El logo oficial es blanco: sobre fondo claro va dentro de una pastilla café. */
 .navbar-ufps img {
-    height: 40px;
+    height: 44px;
     width: auto;
     display: block;
+    box-sizing: border-box;
+    padding: 0.28rem 0.5rem;
+    background-color: var(--pergamo-primary);
+    border-radius: 0.6rem;
 }
 
 /* Con el menú colapsado (hamburguesa) el logo se queda junto a la marca. */
@@ -595,28 +600,24 @@ main {
     }
 
     .navbar-ufps img {
-        height: 32px;
+        height: 36px;
+        padding: 0.22rem 0.4rem;
     }
 }
 
+/* Logo blanco directo sobre el fondo café del pie de página. */
 .footer-ufps {
     display: inline-flex;
-    background-color: #FFFFFF;
-    border-radius: 0.75rem;
-    padding: 0.5rem 0.9rem;
 }
 
 .footer-ufps img {
-    height: 64px;
+    height: 80px;
     width: auto;
     display: block;
 }
 
 .auth-header .auth-ufps {
     display: inline-flex;
-    background-color: #FFFFFF;
-    border-radius: 0.75rem;
-    padding: 0.4rem 0.8rem;
     margin-top: 1.1rem;
 }
 
@@ -1007,9 +1008,13 @@ main {
 }
 
 .login-brand .login-ufps img {
-    height: 44px;
+    height: 48px;
     width: auto;
     display: block;
+    box-sizing: border-box;
+    padding: 0.3rem 0.55rem;
+    background-color: var(--pergamo-primary);
+    border-radius: 0.6rem;
 }
 
 .login-heading {
@@ -1342,7 +1347,7 @@ main {
     }
 
     .login-brand .login-ufps img {
-        height: 38px;
+        height: 40px;
     }
 }
 
