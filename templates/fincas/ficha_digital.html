@@ -276,16 +276,21 @@
                     {% endif %}
                     <li class="py-2 mt-1 border-top">
                         <span class="text-muted d-block mb-1">Georreferenciación (WGS84):</span>
-                        {% if ficha.finca.tiene_georreferenciacion %}
+                        {% if ficha.finca.tiene_georreferenciacion and ficha.finca.latitud is not None and ficha.finca.longitud is not None %}
                             <div class="d-flex align-items-center justify-content-between">
                                 <span class="badge bg-success-subtle text-success border border-success-subtle">
                                     <i class="bi bi-check2-circle me-1"></i> Lat: {{ ficha.finca.latitud }}, Long: {{ ficha.finca.longitud }}
                                 </span>
                                 <a href="https://www.google.com/maps?q={{ ficha.finca.latitud }},{{ ficha.finca.longitud }}" 
-                                   target="_blank" class="btn btn-outline-success btn-sm py-0 px-2 small no-print" title="Abrir en Google Maps">
+                                   target="_blank" rel="noopener noreferrer" class="btn btn-outline-success btn-sm py-0 px-2 small no-print" title="Abrir en Google Maps">
                                     <i class="bi bi-map"></i>
                                 </a>
                             </div>
+                        {% elif ficha.finca.tiene_georreferenciacion %}
+                            <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                <i class="bi bi-check2-circle me-1"></i> Finca georreferenciada
+                            </span>
+                            <small class="d-block text-muted mt-1">La ubicación exacta solo la ve el productor.</small>
                         {% else %}
                             <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
                                 <i class="bi bi-info-circle me-1"></i> Coordenadas no registradas

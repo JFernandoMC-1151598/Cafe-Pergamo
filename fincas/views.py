@@ -43,6 +43,7 @@ from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
+from .throttling import limitar_consultas_publicas
 from rest_framework.response import Response
 
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -129,6 +130,7 @@ from .services import (
     registrar_manifestacion_interes,
     obtener_negociacion_manifestacion,
     registrar_avance_negociacion,
+    evaluar_acceso_lote,
     resolver_lote_desde_qr,
     sanitizar_ficha_por_visibilidad,
     sincronizar_o_generar_qr_lote,
@@ -1041,11 +1043,16 @@ def api_historial_comercial_lote_view(request, pk):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@limitar_consultas_publicas
 def api_consultar_lote_view(request, pk):
-    """Consulta el estado comercial actual y su última actualización."""
+    """
+    Consulta el estado comercial actual y su última actualización.
+    Pasa por la puerta de acceso del QR (baja, QR inactivo, visibilidad PRIVADA) y
+    solo el productor dueño ve quién hizo el último cambio de estado.
+    """
     try:
         lote = (
-            Lote.objects.select_related("cosecha__finca", "proceso_beneficio", "estado_lote")
+            Lote.objects.select_related("cosecha__finca", "proceso_beneficio", "estado_lote", "codigo_qr")
             .prefetch_related("historial_estados_comerciales")
             .get(pk=pk)
         )
@@ -1055,20 +1062,30 @@ def api_consultar_lote_view(request, pk):
             status=status.HTTP_404_NOT_FOUND,
         )
 
+    acceso = evaluar_acceso_lote(lote, _resolver_productor_id(request))
+    if not acceso["permitido"]:
+        if acceso["status"] == 404:
+            return Response({"error": "El lote indicado no existe."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(
+            {"error": acceso["motivo"], "acceso_restringido": True},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     data = LoteSerializer(lote).data
     ultimo_historial = lote.historial_estados_comerciales.first()
-    data["ultimo_cambio_estado"] = (
-        {
+    if ultimo_historial:
+        cambio = {
             "estado_anterior": ultimo_historial.estado_anterior,
             "estado_nuevo": ultimo_historial.estado_nuevo,
             "fecha": ultimo_historial.creado_en,
-            "usuario_responsable_id": ultimo_historial.usuario_responsable_id,
-            "usuario_responsable_correo": ultimo_historial.usuario_responsable_correo,
             "motivo": ultimo_historial.motivo,
         }
-        if ultimo_historial
-        else None
-    )
+        if acceso["es_propietario"]:
+            cambio["usuario_responsable_id"] = ultimo_historial.usuario_responsable_id
+            cambio["usuario_responsable_correo"] = ultimo_historial.usuario_responsable_correo
+        data["ultimo_cambio_estado"] = cambio
+    else:
+        data["ultimo_cambio_estado"] = None
     return Response(data, status=status.HTTP_200_OK)
 
 
@@ -1451,16 +1468,34 @@ def marcar_manifestacion_interes_vista_web_view(request, pk):
 # API REST FICHA DIGITAL CONSOLIDADA POR LOTE (HU-17 / SCRUM-167)
 # =============================================================================
 
+def _auditar_consulta_lote(**kwargs):
+    """Registra la auditoría sin romper la consulta, pero dejando rastro si la auditoría falla."""
+    try:
+        registrar_auditoria_ficha_digital(**kwargs)
+    except Exception:
+        logger.warning("No se pudo registrar la auditoría de consulta de ficha.", exc_info=True)
+
+
+def _lote_para_acceso(lote_id):
+    return (
+        Lote.objects.select_related("cosecha__finca", "codigo_qr")
+        .filter(id=lote_id)
+        .first()
+    )
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@limitar_consultas_publicas
 def api_consultar_ficha_digital_view(request, codigo=None):
     """
     Endpoint REST para consultar la ficha digital consolidada de un lote (HU-17 / SCRUM-167).
     GET /fincas/api/lotes/<str:codigo>/ficha/
     GET /fincas/api/v1/lotes/<str:codigo>/ficha/
 
-    Permite consulta pública/semipública sin requerir token obligatorio,
-    habilitando el escaneo directo vía Código QR (HU-18) o catálogo público (HU-19).
+    Es de consulta pública, pero pasa por la misma puerta de acceso que el QR:
+    respeta la visibilidad PRIVADA, la baja del lote y la desactivación del QR, y
+    entrega a terceros la ficha sin datos personales ni coordenadas exactas.
     """
     if not codigo or not str(codigo).strip():
         return Response(
@@ -1475,39 +1510,57 @@ def api_consultar_ficha_digital_view(request, codigo=None):
         msg = (
             exc.message_dict.get("lote", ["Lote no encontrado"])[0]
             if hasattr(exc, "message_dict") and "lote" in exc.message_dict
-            else str(exc)
+            else "Lote no encontrado"
         )
         return Response({"error": msg}, status=status.HTTP_404_NOT_FOUND)
-    except Exception as exc:
+    except Exception:
+        logger.exception("Error al consolidar la ficha digital del lote %s", codigo_limpio)
         return Response(
-            {"error": f"Error al procesar la ficha digital: {str(exc)}"},
+            {"error": "Error al procesar la ficha digital."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
+    lote_obj = _lote_para_acceso(ficha_data["id"])
+    if lote_obj is None:
+        return Response({"error": "Lote no encontrado"}, status=status.HTTP_404_NOT_FOUND)
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    if not acceso["permitido"]:
+        _auditar_consulta_lote(
+            lote=lote_obj,
+            tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_API,
+            request=request,
+            es_consistente=False,
+            usuario_identificador="Consulta API / Acceso denegado",
+            detalles={"canal": "api_rest_bloqueo", "motivo": acceso["motivo"], "ruta": request.path},
+        )
+        if acceso["status"] == 404:
+            return Response({"error": "Lote no encontrado"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(
+            {"error": acceso["motivo"], "acceso_restringido": True},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    ficha_data = sanitizar_ficha_por_visibilidad(
+        ficha_data, acceso["qr"], es_propietario=acceso["es_propietario"]
+    )
+
     serializer = FichaDigitalSerializer(data=ficha_data)
     if not serializer.is_valid():
+        logger.error("Ficha consolidada inconsistente: %s", serializer.errors)
         return Response(
-            {
-                "error": "Inconsistencia interna en los datos de la ficha consolidada.",
-                "detalles": serializer.errors,
-            },
+            {"error": "Inconsistencia interna en los datos de la ficha consolidada."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
     # Registrar auditoría de consulta API / QR (HU-17 / ST7 - SCRUM-172)
-    try:
-        lote_obj = Lote.objects.filter(id=ficha_data["id"]).first()
-        if lote_obj:
-            registrar_auditoria_ficha_digital(
-                lote=lote_obj,
-                tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_API,
-                request=request,
-                completitud_porcentaje=ficha_data.get("completitud_porcentaje", 0),
-                es_consistente=ficha_data.get("es_consistente", True),
-                detalles={"canal": "api_rest", "ruta": request.path},
-            )
-    except Exception:
-        pass
+    _auditar_consulta_lote(
+        lote=lote_obj,
+        tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_API,
+        request=request,
+        completitud_porcentaje=ficha_data.get("completitud_porcentaje", 0),
+        es_consistente=ficha_data.get("es_consistente", True),
+        detalles={"canal": "api_rest", "ruta": request.path},
+    )
 
     return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -1516,12 +1569,12 @@ def api_consultar_ficha_digital_view(request, codigo=None):
 # VISTA WEB FICHA DIGITAL CONSOLIDADA POR LOTE (HU-17 / SCRUM-168)
 # =============================================================================
 
+@limitar_consultas_publicas
 def ficha_digital_web_view(request, codigo=None):
     """
-    Vista web pública / interactiva para visualizar la Ficha Digital Consolidada por Lote
-    (HU-17 / SCRUM-168).
-    Permite acceso abierto a cualquier interesado (con o sin sesión) que consulte
-    mediante enlace directo, navegación de catálogo (HU-19) o escaneo de Código QR (HU-18).
+    Vista web de la Ficha Digital Consolidada por Lote (HU-17 / SCRUM-168).
+    Cualquier interesado (con o sin sesión) puede consultarla por enlace, catálogo o QR,
+    siempre que el lote esté activo, su QR activo y su visibilidad lo permita.
     """
     if not codigo or not str(codigo).strip():
         return render(request, "fincas/ficha_digital_error.html", {"codigo": ""}, status=400)
@@ -1531,75 +1584,64 @@ def ficha_digital_web_view(request, codigo=None):
         ficha = obtener_ficha_consolidada_lote(codigo_limpio)
     except ValidationError:
         return render(request, "fincas/ficha_digital_error.html", {"codigo": codigo_limpio}, status=404)
-    except Exception as exc:
+    except Exception:
+        logger.exception("Error al consolidar la ficha digital del lote %s", codigo_limpio)
         return render(
             request,
             "fincas/ficha_digital_error.html",
-            {"codigo": codigo_limpio, "error_detalle": str(exc)},
+            {"codigo": codigo_limpio, "error_detalle": "No se pudo procesar la ficha digital."},
             status=500,
         )
 
-    # Registrar auditoría de consulta Web / QR (HU-17 / ST7 - SCRUM-172)
-    try:
-        lote_obj = Lote.objects.filter(id=ficha["id"]).first()
-        if lote_obj:
-            registrar_auditoria_ficha_digital(
-                lote=lote_obj,
-                tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
-                request=request,
-                completitud_porcentaje=ficha.get("completitud_porcentaje", 0),
-                es_consistente=ficha.get("es_consistente", True),
-                detalles={"canal": "web", "ruta": request.path},
-            )
-    except Exception:
-        pass
+    lote_obj = _lote_para_acceso(ficha["id"])
+    if lote_obj is None:
+        return render(request, "fincas/ficha_digital_error.html", {"codigo": codigo_limpio}, status=404)
 
-    codigo_qr = CodigoQRLote.objects.filter(lote_id=ficha["id"]).first()
-    if codigo_qr:
-        productor_id = _resolver_productor_id(request)
-        puede_acceder, es_propietario, motivo = verificar_permiso_visibilidad_qr(codigo_qr, productor_id)
-        if not puede_acceder:
-            try:
-                lote_obj = Lote.objects.filter(id=ficha["id"]).first()
-                if lote_obj:
-                    registrar_auditoria_ficha_digital(
-                        lote=lote_obj,
-                        tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
-                        request=request,
-                        es_consistente=False,
-                        detalles={"canal": "web_bloqueo_privado", "motivo": motivo},
-                    )
-            except Exception:
-                pass
-            return render(
-                request,
-                "fincas/ficha_digital_privada.html",
-                {
-                    "lote": Lote.objects.filter(id=ficha["id"]).first(),
-                    "codigo_qr": codigo_qr,
-                    "motivo": motivo,
-                },
-                status=403,
-            )
-        ficha = sanitizar_ficha_por_visibilidad(ficha, codigo_qr, es_propietario=es_propietario)
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    if not acceso["permitido"]:
+        _auditar_consulta_lote(
+            lote=lote_obj,
+            tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
+            request=request,
+            es_consistente=False,
+            detalles={"canal": "web_bloqueo", "motivo": acceso["motivo"], "ruta": request.path},
+        )
+        if acceso["status"] == 404:
+            return render(request, "fincas/ficha_digital_error.html", {"codigo": codigo_limpio}, status=404)
+        return render(
+            request,
+            "fincas/ficha_digital_privada.html",
+            {"lote": lote_obj, "codigo_qr": acceso["qr"], "motivo": acceso["motivo"]},
+            status=403,
+        )
+
+    ficha = sanitizar_ficha_por_visibilidad(ficha, acceso["qr"], es_propietario=acceso["es_propietario"])
+
+    # Registrar auditoría de consulta Web / QR (HU-17 / ST7 - SCRUM-172)
+    _auditar_consulta_lote(
+        lote=lote_obj,
+        tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
+        request=request,
+        completitud_porcentaje=ficha.get("completitud_porcentaje", 0),
+        es_consistente=ficha.get("es_consistente", True),
+        detalles={"canal": "web", "ruta": request.path},
+    )
 
     return render(
         request,
         "fincas/ficha_digital.html",
-        {
-            "ficha": ficha,
-            "codigo_qr": codigo_qr,
-        },
+        {"ficha": ficha, "codigo_qr": acceso["qr"]},
     )
 
 
+@limitar_consultas_publicas
 def escanear_qr_web_view(request, identificador=None):
     """
     Vista web de acceso directo y escaneo de código QR hacia la Ficha Digital
     (HU18-ST3 / SCRUM-177, HU18-ST4 / SCRUM-178).
     Ruta: /trazabilidad/qr/<identificador>/ y /fincas/qr/<identificador>/
-    Resuelve el lote asociado al QR, evalúa permisos de visibilidad (PUBLICA / PRIVADA)
-    y renderiza la ficha digital consolidada, registrando la auditoría de escaneo.
+    Resuelve el lote asociado al QR (sin crear registros nuevos), evalúa el acceso y
+    renderiza la ficha, registrando la auditoría de escaneo.
     """
     if not identificador or not str(identificador).strip():
         return render(
@@ -1611,13 +1653,13 @@ def escanear_qr_web_view(request, identificador=None):
 
     identificador_limpio = str(identificador).strip()
     try:
-        qr_obj, lote_obj = resolver_lote_desde_qr(identificador_limpio)
+        qr_obj, lote_obj = resolver_lote_desde_qr(identificador_limpio, aprovisionar=False)
         ficha = obtener_ficha_consolidada_lote(lote_obj)
     except ValidationError as exc:
         msg = (
             exc.message_dict.get("qr", exc.message_dict.get("lote", ["Código QR no encontrado"]))[0]
             if hasattr(exc, "message_dict")
-            else str(exc)
+            else "Código QR no encontrado"
         )
         return render(
             request,
@@ -1625,66 +1667,64 @@ def escanear_qr_web_view(request, identificador=None):
             {"codigo": identificador_limpio, "error_detalle": msg},
             status=404,
         )
-    except Exception as exc:
+    except Exception:
+        logger.exception("Error al resolver el código QR %s", identificador_limpio)
         return render(
             request,
             "fincas/ficha_digital_error.html",
-            {"codigo": identificador_limpio, "error_detalle": str(exc)},
+            {"codigo": identificador_limpio, "error_detalle": "No se pudo procesar el código QR."},
             status=500,
         )
 
-    # Control de Visibilidad del QR (HU18-ST4 / SCRUM-178)
-    productor_id = _resolver_productor_id(request)
-    puede_acceder, es_propietario, motivo = verificar_permiso_visibilidad_qr(qr_obj, productor_id)
-    if not puede_acceder:
-        try:
-            registrar_auditoria_ficha_digital(
-                lote=lote_obj,
-                tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
-                request=request,
-                es_consistente=False,
-                usuario_identificador="Público / Intento Acceso Privado",
-                detalles={
-                    "canal": "escaneo_qr_bloqueo_privado",
-                    "identificador_qr": qr_obj.identificador,
-                    "motivo": motivo,
-                    "ruta": request.path,
-                },
+    # Control de acceso y visibilidad del QR (HU18-ST4 / SCRUM-178)
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    es_propietario = acceso["es_propietario"]
+    if not acceso["permitido"]:
+        _auditar_consulta_lote(
+            lote=lote_obj,
+            tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
+            request=request,
+            es_consistente=False,
+            usuario_identificador="Público / Intento Acceso Privado",
+            detalles={
+                "canal": "escaneo_qr_bloqueo_privado",
+                "identificador_qr": qr_obj.identificador,
+                "motivo": acceso["motivo"],
+                "ruta": request.path,
+            },
+        )
+        if acceso["status"] == 404:
+            return render(
+                request,
+                "fincas/ficha_digital_error.html",
+                {"codigo": identificador_limpio, "error_detalle": acceso["motivo"]},
+                status=404,
             )
-        except Exception:
-            pass
         return render(
             request,
             "fincas/ficha_digital_privada.html",
-            {
-                "lote": lote_obj,
-                "codigo_qr": qr_obj,
-                "motivo": motivo,
-            },
+            {"lote": lote_obj, "codigo_qr": qr_obj, "motivo": acceso["motivo"]},
             status=403,
         )
 
     ficha = sanitizar_ficha_por_visibilidad(ficha, qr_obj, es_propietario=es_propietario)
 
     # Registrar auditoría de escaneo QR Web exitoso (HU-18 / SCRUM-177)
-    try:
-        registrar_auditoria_ficha_digital(
-            lote=lote_obj,
-            tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
-            request=request,
-            completitud_porcentaje=ficha.get("completitud_porcentaje", 0),
-            es_consistente=ficha.get("es_consistente", True),
-            usuario_identificador="Propietario / Escaneo QR" if es_propietario else "Público / Escaneo QR",
-            detalles={
-                "canal": "escaneo_qr",
-                "identificador_qr": qr_obj.identificador,
-                "nivel_visibilidad": qr_obj.nivel_visibilidad,
-                "es_propietario": es_propietario,
-                "ruta": request.path,
-            },
-        )
-    except Exception:
-        pass
+    _auditar_consulta_lote(
+        lote=lote_obj,
+        tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_WEB,
+        request=request,
+        completitud_porcentaje=ficha.get("completitud_porcentaje", 0),
+        es_consistente=ficha.get("es_consistente", True),
+        usuario_identificador="Propietario / Escaneo QR" if es_propietario else "Público / Escaneo QR",
+        detalles={
+            "canal": "escaneo_qr",
+            "identificador_qr": qr_obj.identificador,
+            "nivel_visibilidad": qr_obj.nivel_visibilidad,
+            "es_propietario": es_propietario,
+            "ruta": request.path,
+        },
+    )
 
     return render(
         request,
@@ -1700,6 +1740,7 @@ def escanear_qr_web_view(request, identificador=None):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@limitar_consultas_publicas
 def api_consultar_ficha_desde_qr_view(request, identificador=None):
     """
     Endpoint REST para consultar la ficha digital consolidada a partir del escaneo de su Código QR
@@ -1716,43 +1757,43 @@ def api_consultar_ficha_desde_qr_view(request, identificador=None):
 
     identificador_limpio = str(identificador).strip()
     try:
-        qr_obj, lote_obj = resolver_lote_desde_qr(identificador_limpio)
+        qr_obj, lote_obj = resolver_lote_desde_qr(identificador_limpio, aprovisionar=False)
     except ValidationError as exc:
         msg = (
             exc.message_dict.get("qr", exc.message_dict.get("lote", ["Código QR no encontrado"]))[0]
             if hasattr(exc, "message_dict")
-            else str(exc)
+            else "Código QR no encontrado"
         )
         return Response({"error": msg}, status=status.HTTP_404_NOT_FOUND)
-    except Exception as exc:
+    except Exception:
+        logger.exception("Error al resolver el código QR %s", identificador_limpio)
         return Response(
-            {"error": f"Error al procesar el código QR: {str(exc)}"},
+            {"error": "Error al procesar el código QR."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    # Control de Visibilidad del QR (HU18-ST4 / SCRUM-178)
-    productor_id = _resolver_productor_id(request)
-    puede_acceder, es_propietario, motivo = verificar_permiso_visibilidad_qr(qr_obj, productor_id)
-    if not puede_acceder:
-        try:
-            registrar_auditoria_ficha_digital(
-                lote=lote_obj,
-                tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_API,
-                request=request,
-                es_consistente=False,
-                usuario_identificador="Consulta API / Intento Acceso Privado",
-                detalles={
-                    "canal": "api_qr_bloqueo_privado",
-                    "identificador_qr": qr_obj.identificador,
-                    "motivo": motivo,
-                    "ruta": request.path,
-                },
-            )
-        except Exception:
-            pass
+    # Control de acceso y visibilidad del QR (HU18-ST4 / SCRUM-178)
+    acceso = evaluar_acceso_lote(lote_obj, _resolver_productor_id(request))
+    es_propietario = acceso["es_propietario"]
+    if not acceso["permitido"]:
+        _auditar_consulta_lote(
+            lote=lote_obj,
+            tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_API,
+            request=request,
+            es_consistente=False,
+            usuario_identificador="Consulta API / Intento Acceso Privado",
+            detalles={
+                "canal": "api_qr_bloqueo_privado",
+                "identificador_qr": qr_obj.identificador,
+                "motivo": acceso["motivo"],
+                "ruta": request.path,
+            },
+        )
+        if acceso["status"] == 404:
+            return Response({"error": acceso["motivo"]}, status=status.HTTP_404_NOT_FOUND)
         return Response(
             {
-                "error": motivo,
+                "error": acceso["motivo"],
                 "codigo": lote_obj.codigo,
                 "identificador_qr": qr_obj.identificador,
                 "nivel_visibilidad": qr_obj.nivel_visibilidad,
@@ -1764,41 +1805,37 @@ def api_consultar_ficha_desde_qr_view(request, identificador=None):
     try:
         ficha_data = obtener_ficha_consolidada_lote(lote_obj)
         ficha_data = sanitizar_ficha_por_visibilidad(ficha_data, qr_obj, es_propietario=es_propietario)
-    except Exception as exc:
+    except Exception:
+        logger.exception("Error al consolidar la ficha del QR %s", qr_obj.identificador)
         return Response(
-            {"error": f"Error al consolidar la ficha digital: {str(exc)}"},
+            {"error": "Error al consolidar la ficha digital."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
     serializer = FichaDigitalSerializer(data=ficha_data)
     if not serializer.is_valid():
+        logger.error("Ficha consolidada inconsistente: %s", serializer.errors)
         return Response(
-            {
-                "error": "Inconsistencia interna en los datos de la ficha consolidada.",
-                "detalles": serializer.errors,
-            },
+            {"error": "Inconsistencia interna en los datos de la ficha consolidada."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
     # Registrar auditoría de consulta API / QR (HU-17 / SCRUM-172 & HU-18 / SCRUM-177)
-    try:
-        registrar_auditoria_ficha_digital(
-            lote=lote_obj,
-            tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_API,
-            request=request,
-            completitud_porcentaje=ficha_data.get("completitud_porcentaje", 0),
-            es_consistente=ficha_data.get("es_consistente", True),
-            usuario_identificador="Productor Propietario" if es_propietario else "Consulta API / Escaneo QR",
-            detalles={
-                "canal": "api_qr",
-                "identificador_qr": qr_obj.identificador,
-                "nivel_visibilidad": qr_obj.nivel_visibilidad,
-                "es_propietario": es_propietario,
-                "ruta": request.path,
-            },
-        )
-    except Exception:
-        pass
+    _auditar_consulta_lote(
+        lote=lote_obj,
+        tipo_evento=BitacoraFichaDigital.TIPO_CONSULTA_API,
+        request=request,
+        completitud_porcentaje=ficha_data.get("completitud_porcentaje", 0),
+        es_consistente=ficha_data.get("es_consistente", True),
+        usuario_identificador="Productor Propietario" if es_propietario else "Consulta API / Escaneo QR",
+        detalles={
+            "canal": "api_qr",
+            "identificador_qr": qr_obj.identificador,
+            "nivel_visibilidad": qr_obj.nivel_visibilidad,
+            "es_propietario": es_propietario,
+            "ruta": request.path,
+        },
+    )
 
     resultado = serializer.data
     resultado["es_propietario"] = es_propietario
@@ -1906,6 +1943,7 @@ def cambiar_visibilidad_qr_web_view(request, pk):
     return redirect(request.META.get("HTTP_REFERER") or "mis_lotes")
 
 
+@limitar_consultas_publicas
 def descargar_qr_lote_view(request, pk=None, identificador=None):
     """
     Descarga el archivo de imagen PNG en alta definición del código QR del lote (HU18-ST7 / SCRUM-180).
@@ -1924,19 +1962,24 @@ def descargar_qr_lote_view(request, pk=None, identificador=None):
         )
         qr = getattr(lote, "codigo_qr", None)
         if not qr:
+            # Solo el dueño puede provocar la creación de un QR; un tercero no escribe en la BD.
+            if str(lote.cosecha.finca.productor_id) != str(productor_id or ""):
+                raise Http404("Código QR no encontrado.")
             qr = sincronizar_o_generar_qr_lote(lote)
     elif identificador is not None:
         try:
-            qr, lote = resolver_lote_desde_qr(identificador)
+            qr, lote = resolver_lote_desde_qr(identificador, aprovisionar=False)
         except ValidationError:
-            raise Http404(f"Código QR '{identificador}' no encontrado.")
+            raise Http404("Código QR no encontrado.")
     else:
         raise Http404("Parámetros insuficientes para resolver el código QR.")
 
-    puede_acceder, es_propietario, motivo = verificar_permiso_visibilidad_qr(qr, productor_id)
-    if not puede_acceder:
+    acceso = evaluar_acceso_lote(lote, productor_id)
+    if not acceso["permitido"]:
+        if acceso["status"] == 404:
+            raise Http404("Código QR no encontrado.")
         return HttpResponseForbidden(
-            f"Acceso denegado: El código QR de este lote tiene visibilidad privada. {motivo}"
+            f"Acceso denegado: El código QR de este lote tiene visibilidad privada. {acceso['motivo']}"
         )
 
     png_bytes, nombre_archivo, qr_obj, lote_obj = obtener_bytes_descarga_qr_lote(lote)
@@ -1967,17 +2010,22 @@ def imprimir_etiqueta_qr_view(request, pk):
     )
     qr = getattr(lote, "codigo_qr", None)
     if not qr:
+        if str(lote.cosecha.finca.productor_id) != str(productor_id or ""):
+            raise Http404("Código QR no encontrado.")
         qr = sincronizar_o_generar_qr_lote(lote)
 
-    puede_acceder, es_propietario, motivo = verificar_permiso_visibilidad_qr(qr, productor_id)
-    if not puede_acceder:
+    acceso = evaluar_acceso_lote(lote, productor_id)
+    es_propietario = acceso["es_propietario"]
+    if not acceso["permitido"]:
+        if acceso["status"] == 404:
+            raise Http404("Código QR no encontrado.")
         return render(
             request,
             "fincas/ficha_digital_privada.html",
             {
                 "lote": lote,
                 "codigo_qr": qr,
-                "motivo": motivo,
+                "motivo": acceso["motivo"],
             },
             status=403,
         )

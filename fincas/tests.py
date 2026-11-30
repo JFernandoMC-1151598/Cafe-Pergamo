@@ -3817,13 +3817,14 @@ class HU16EstadoComercialApiTests(TestCase):
     """Pruebas del endpoint de consulta de estado comercial de HU16-ST5."""
 
     def setUp(self):
+        self.productor_id = uuid.uuid4()
         municipio = Municipio.objects.create(
             codigo="HU16_ST5_MUN",
             nombre="Mutiscua (HU16-ST5)",
         )
         finca = Finca.objects.create(
             nombre="Finca HU16-ST5",
-            productor_id=uuid.uuid4(),
+            productor_id=self.productor_id,
             municipio=municipio,
         )
         cosecha = Cosecha.objects.create(
@@ -3856,6 +3857,8 @@ class HU16EstadoComercialApiTests(TestCase):
             motivo="Reserva registrada",
         )
 
+        # Quién hizo el cambio solo lo ve el productor dueño del lote.
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
         respuesta = self.client.get(self.url)
 
         self.assertEqual(respuesta.status_code, 200)
@@ -3889,13 +3892,14 @@ class HU16PruebasIntegradasEstadoComercialTests(TestCase):
     """Pruebas integradas de transiciones, historial y consulta de HU16-ST6."""
 
     def setUp(self):
+        self.productor_id = uuid.uuid4()
         municipio = Municipio.objects.create(
             codigo="HU16_ST6_MUN",
             nombre="Mutiscua (HU16-ST6)",
         )
         finca = Finca.objects.create(
             nombre="Finca HU16-ST6",
-            productor_id=uuid.uuid4(),
+            productor_id=self.productor_id,
             municipio=municipio,
         )
         cosecha = Cosecha.objects.create(
@@ -3945,6 +3949,7 @@ class HU16PruebasIntegradasEstadoComercialTests(TestCase):
             usuario_id="usuario-api-st6",
         )
 
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
         respuesta = self.client.get(self.url)
 
         self.assertEqual(respuesta.status_code, 200)

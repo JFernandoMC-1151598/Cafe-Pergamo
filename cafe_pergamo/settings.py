@@ -236,6 +236,12 @@ MAILERS = {
 # ==============================================================================
 from datetime import timedelta
 
+# Consultas públicas de lotes (ficha, QR, detalle API): peticiones por IP y minuto.
+# 0 desactiva el límite; las pruebas automáticas lo desactivan para no mezclar casos.
+CONSULTA_PUBLICA_LIMITE_POR_MINUTO = (
+    0 if 'test' in sys.argv else int(os.getenv('CONSULTA_PUBLICA_LIMITE_POR_MINUTO', '60'))
+)
+
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',

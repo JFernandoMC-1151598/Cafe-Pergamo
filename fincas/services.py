@@ -2550,7 +2550,7 @@ def obtener_codigo_qr_lote(
     return qr
 
 
-def resolver_lote_desde_qr(identificador_qr: str) -> tuple[CodigoQRLote, Lote]:
+def resolver_lote_desde_qr(identificador_qr: str, *, aprovisionar: bool = True) -> tuple[CodigoQRLote, Lote]:
     """
     Resuelve el código QR persistido y su lote asociado a partir del identificador formal
     o código codificado en el escaneo (HU18-ST3 / SCRUM-177).
@@ -2560,6 +2560,9 @@ def resolver_lote_desde_qr(identificador_qr: str) -> tuple[CodigoQRLote, Lote]:
     - Soporte para identificador formal ('QR-<CODIGO>') o código directo de lote.
     - Verifica que el código QR exista y tenga activo=True.
     - Verifica que el lote asociado exista y tenga activo=True.
+
+    `aprovisionar=False` evita que la resolución cree un QR faltante: las
+    consultas públicas (GET anónimo) no deben escribir en la base de datos.
     """
     if not identificador_qr or not str(identificador_qr).strip():
         raise ValidationError({"qr": "El identificador del código QR no puede estar vacío."})
@@ -2594,7 +2597,7 @@ def resolver_lote_desde_qr(identificador_qr: str) -> tuple[CodigoQRLote, Lote]:
         ).filter(lote__codigo__iexact=identificador_limpio).first()
 
     # 4. Si aún no existe pero el lote sí existe, auto-aprovisionar con sincronizar_o_generar_qr_lote
-    if not qr_obj:
+    if not qr_obj and aprovisionar:
         try:
             codigo_candidato = (
                 extraer_codigo_lote_desde_qr(identificador_limpio)
@@ -2688,26 +2691,83 @@ def verificar_permiso_visibilidad_qr(
     )
 
 
+def evaluar_acceso_lote(lote: Lote, usuario_id: Optional[Union[uuid.UUID, str]] = None) -> Dict[str, Any]:
+    """
+    Puerta única de acceso a la información de un lote por canales públicos
+    (ficha web/API, escaneo de QR, detalle por API). Seguridad del QR.
+
+    Reglas:
+    1. El productor dueño del lote siempre accede (aunque el lote o el QR estén inactivos).
+    2. Un lote dado de baja deja de ser consultable por terceros (404).
+    3. Un QR desactivado revoca el acceso de terceros por cualquier ruta (404).
+    4. Un QR PRIVADO solo lo ve el dueño (403).
+    5. Sin registro de QR se asume visibilidad pública (no se crea nada al consultar).
+
+    Retorna: {permitido, es_propietario, motivo, status, qr}
+    """
+    qr = None
+    try:
+        qr = lote.codigo_qr
+    except ObjectDoesNotExist:
+        qr = None
+
+    productor_dueno_id = None
+    try:
+        productor_dueno_id = lote.cosecha.finca.productor_id
+    except Exception:
+        productor_dueno_id = None
+    es_propietario = bool(
+        usuario_id and productor_dueno_id and str(productor_dueno_id) == str(usuario_id)
+    )
+
+    def _resultado(permitido, motivo, status):
+        return {
+            "permitido": permitido,
+            "es_propietario": es_propietario,
+            "motivo": motivo,
+            "status": status,
+            "qr": qr,
+        }
+
+    if es_propietario:
+        return _resultado(True, "Acceso concedido al productor propietario del lote.", 200)
+    if not lote.activo:
+        return _resultado(False, "El lote consultado no se encuentra disponible.", 404)
+    if qr is not None and not qr.activo:
+        return _resultado(False, "El código QR de este lote se encuentra inactivo para consultas.", 404)
+    if qr is not None:
+        puede, _, motivo = verificar_permiso_visibilidad_qr(qr, usuario_id)
+        if not puede:
+            return _resultado(False, motivo, 403)
+    return _resultado(True, "Acceso público concedido.", 200)
+
+
 def sanitizar_ficha_por_visibilidad(
     ficha: Dict[str, Any],
-    qr: CodigoQRLote,
+    qr: Optional[CodigoQRLote],
     es_propietario: bool = False,
 ) -> Dict[str, Any]:
     """
-    Aplica filtros de seguridad sobre la ficha consolidada según el nivel de visibilidad y rol (HU18-ST4 / SCRUM-178).
-    - Si no es propietario, enmascara datos de identidad sensible del productor (documento de identidad).
-    - Adjunta el nivel de visibilidad configurado y el indicador de si quien consulta es el propietario.
+    Aplica filtros de seguridad sobre la ficha consolidada según quién consulta (HU18-ST4 / SCRUM-178).
+    Si no es el propietario se retiran los datos personales y de ubicación exacta:
+    documento, correo y teléfono del productor, y las coordenadas de la finca
+    (queda el municipio y la vereda). Funciona también cuando el lote no tiene QR.
     """
     ficha_modificada = dict(ficha)
-    ficha_modificada["nivel_visibilidad"] = qr.nivel_visibilidad
+    ficha_modificada["nivel_visibilidad"] = qr.nivel_visibilidad if qr is not None else VISIBILIDAD_QR_PUBLICA
     ficha_modificada["es_propietario"] = es_propietario
 
-    if not es_propietario and "productor" in ficha_modificada:
-        productor = dict(ficha_modificada["productor"])
-        # Ocultar documento personal para acceso público no autenticado
-        productor["numero_documento"] = None
-        productor["tipo_documento"] = None
-        ficha_modificada["productor"] = productor
+    if not es_propietario:
+        if "productor" in ficha_modificada:
+            productor = dict(ficha_modificada["productor"])
+            for campo in ("numero_documento", "tipo_documento", "correo", "telefono"):
+                productor[campo] = None
+            ficha_modificada["productor"] = productor
+        if "finca" in ficha_modificada:
+            finca = dict(ficha_modificada["finca"])
+            finca["latitud"] = None
+            finca["longitud"] = None
+            ficha_modificada["finca"] = finca
 
     return ficha_modificada
 
