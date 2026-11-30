@@ -2518,9 +2518,23 @@ main {
     .navbar-pergamo .navbar-brand { font-size: 1.25rem; }
 }
 
-/* Administrador: muchos enlaces; entre 1400 y 1599 px se oculta el nombre de la insignia para que quepan. */
-@media (min-width: 1400px) and (max-width: 1799.98px) {
+/* Administrador: muchos enlaces (incluye Dashboard y el buscador global). En escritorio el contenedor
+   mide como máximo 1320 px, así que se compacta siempre: botones solo con ícono (tienen title),
+   insignia sin nombre y el buscador pasa a una segunda fila para que nada se desborde. */
+@media (min-width: 1400px) {
+    .navbar-denso .navbar-nav { gap: 0; }
+    .navbar-denso .nav-link { padding: 0.5rem 0.42rem !important; font-size: 0.88rem; }
+    .navbar-denso .navbar-brand { font-size: 1.25rem; }
     .navbar-denso .user-badge > span { display: none; }
+    .navbar-denso .user-badge { padding: 0.3rem 0.65rem; }
+    .navbar-denso .navbar-collapse .btn-outline-pergamo { font-size: 0; padding: 0.3rem 0.6rem; }
+    .navbar-denso .navbar-collapse .btn-outline-pergamo i { font-size: 0.95rem; margin: 0 !important; }
+    .navbar-denso .btn-logout { padding: 0.3rem 0.6rem; }
+    .navbar-denso .btn-logout span { display: none; }
+    .navbar-denso .btn-logout i { margin: 0 !important; }
+    .navbar-denso .navbar-collapse { flex-wrap: wrap; }
+    .navbar-denso form[role="search"] { order: 3; flex: 0 0 100%; max-width: none !important; margin: 0 0 0.55rem !important; justify-content: flex-end; }
+    .navbar-denso form[role="search"] .input-group { max-width: 460px; }
 }
 
 /* Botones de acción de una fila: se acomodan en varias líneas en vez de desbordar la tabla. */

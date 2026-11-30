@@ -70,6 +70,16 @@ urlpatterns = [
     path('api/lotes/', views.api_crear_lote_view, name='api_lote_crear'),
     path('api/lotes/<int:pk>/', views.api_consultar_lote_view, name='api_lote_detalle'),
     path(
+        'api/lotes/<int:pk>/historial-comercial/',
+        views.api_historial_comercial_lote_view,
+        name='api_lote_historial_comercial',
+    ),
+    path(
+        'api/v1/lotes/<int:pk>/historial-comercial/',
+        views.api_historial_comercial_lote_view,
+        name='api_v1_lote_historial_comercial',
+    ),
+    path(
         'api/lotes/<int:lote_id>/calidad/',
         views.api_caracteristicas_calidad_view,
         name='api_lote_calidad',
@@ -107,13 +117,26 @@ urlpatterns = [
 
     # API REST de Manifestación de Interés en un Lote (HU-22 / SCRUM-264)
     path('api/lotes/<int:pk>/interes/', views.api_manifestar_interes_lote_view, name='api_lote_manifestar_interes'),
+    # Búsqueda Global Unificada (HU-29 / SCRUM-291, SCRUM-293)
+    path('buscar/', views.busqueda_global_view, name='busqueda_global_fincas'),
+    path('api/buscar/', views.api_busqueda_global_view, name='api_busqueda_global'),
+    path('api/v1/buscar/', views.api_busqueda_global_view, name='api_v1_busqueda_global'),
+
+    # Avances de Negociación (HU-23 / SCRUM-272)
     path('api/manifestaciones-interes/<int:pk>/avances/', views.api_registrar_avance_negociacion_view, name='api_registrar_avance_negociacion'),
-
-
 
     # API REST de Registro y Consulta de Ventas (HU-24 / SCRUM-276)
     path('api/ventas/', views.api_registrar_venta_view, name='api_venta_crear'),
     path('api/v1/ventas/', views.api_registrar_venta_view, name='api_v1_venta_crear'),
     path('api/ventas/<str:codigo_comprobante>/', views.api_detalle_venta_view, name='api_venta_detalle'),
     path('api/v1/ventas/<str:codigo_comprobante>/', views.api_detalle_venta_view, name='api_v1_venta_detalle'),
+
+    # API REST de Dashboard de Indicadores y Opciones de Filtro (HU-26 / SCRUM-287)
+    path('api/indicadores/dashboard/', views.api_dashboard_indicadores_view, name='api_dashboard_indicadores'),
+    path('api/v1/indicadores/dashboard/', views.api_dashboard_indicadores_view, name='api_v1_dashboard_indicadores'),
+    path('api/indicadores/opciones-filtro/', views.api_opciones_filtro_dashboard_view, name='api_opciones_filtro_dashboard'),
+    path('api/v1/indicadores/opciones-filtro/', views.api_opciones_filtro_dashboard_view, name='api_v1_opciones_filtro_dashboard'),
+
+    # Interfaz Web de Dashboard de Indicadores (HU-26 / SCRUM-285)
+    path('dashboard/', views.dashboard_indicadores_web_view, name='dashboard_indicadores'),
 ]
