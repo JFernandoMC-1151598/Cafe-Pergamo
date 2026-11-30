@@ -79,7 +79,8 @@
                     </li>
                     {% endif %}
                     {% with puede_consultar_catalogos=rol_actual|tiene_permiso:"catalogos_maestros.consultar" %}
-                        {% if puede_consultar_catalogos %}
+                        <!-- El comprador solo ve su catálogo comercial y sus intereses: los catálogos maestros son de gestión. -->
+                        {% if puede_consultar_catalogos and rol_actual != "COMPRADOR" %}
                             <li class="nav-item">
                                 <a class="nav-link" href="{% url 'admin_municipios' %}">Municipios</a>
                             </li>
@@ -132,10 +133,29 @@
 
                     <!-- Botón de acceso a Mi Panel (HU06-ST6 / SCRUM-92: muestra las fincas del productor autenticado). -->
                     <!-- HU22: solo para roles con fincas.consultar -- un comprador no tiene fincas que ver. -->
-                    {% if rol_actual|tiene_permiso:"fincas.consultar" %}
+                    {% if rol_actual == "ASOCIACION" %}
+                    <a href="{% url 'panel_asociacion' %}" class="btn btn-outline-pergamo btn-sm me-2"
+                        title="Ver los productores afiliados a mi asociación">
+                        <i class="bi bi-people me-1"></i> Mi Asociación
+                    </a>
+                    {% elif rol_actual|tiene_permiso:"fincas.consultar" %}
                     <a href="{% url 'mis_fincas' %}" class="btn btn-outline-pergamo btn-sm me-2"
                         title="Ver mis fincas registradas">
                         <i class="bi bi-speedometer2 me-1"></i> Mi Panel
+                    </a>
+                    {% if rol_actual == "PRODUCTOR" %}
+                    <a href="{% url 'mis_invitaciones' %}" class="btn btn-outline-pergamo btn-sm me-2"
+                        title="Invitaciones y asociaciones">
+                        <i class="bi bi-envelope-paper me-1"></i> Asociaciones
+                    </a>
+                    {% endif %}
+                    {% endif %}
+
+                    <!-- Panel del comprador: sus intereses enviados y cómo van sus negociaciones. -->
+                    {% if rol_actual|tiene_permiso:"manifestaciones_interes.consultar_propias" %}
+                    <a href="{% url 'mis_intereses' %}" class="btn btn-outline-pergamo btn-sm me-2"
+                        title="Ver los lotes en los que manifesté interés">
+                        <i class="bi bi-heart-fill me-1"></i> Mis intereses
                     </a>
                     {% endif %}
 

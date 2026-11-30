@@ -1,0 +1,119 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load rbac_tags %}
+
+{% block title %}Mis intereses — Café Pérgamo{% endblock %}
+
+{% block messages %}{% endblock %}
+
+{% block content %}
+<section class="pg-hero">
+    <div class="container">
+        <div class="pg-hero-fila">
+            <div>
+                <span class="pg-eyebrow"><i class="bi bi-heart-fill"></i> Mi espacio de comprador</span>
+                <h1 class="pg-hero-titulo">Mis intereses</h1>
+                <p class="pg-hero-texto">Los lotes en los que manifestaste interés y cómo avanza cada negociación con el productor.</p>
+                {% if intereses %}
+                <ul class="pg-hero-chips">
+                    <li><i class="bi bi-heart-fill"></i>{{ intereses|length }} interés{{ intereses|length|pluralize:"es" }} enviado{{ intereses|length|pluralize }}</li>
+                    <li><i class="bi bi-chat-dots"></i>{{ total_en_curso }} en curso</li>
+                    {% if total_aceptadas %}<li><i class="bi bi-check-circle"></i>{{ total_aceptadas }} aceptado{{ total_aceptadas|pluralize }}</li>{% endif %}
+                </ul>
+                {% endif %}
+            </div>
+            <div class="pg-hero-acciones">
+                <a href="{% url 'catalogo' %}" class="btn pg-boton-claro">
+                    <i class="bi bi-grid me-1"></i> Ver catálogo comercial
+                </a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="container pg-main">
+    {% if messages %}
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm" role="alert">
+        {{ message }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    {% if intereses %}
+    <div class="d-grid gap-3">
+        {% for item in intereses %}
+        {% with m=item.manifestacion lote=item.lote avance=item.ultimo_avance %}
+        <article class="pg-card">
+            <div class="pg-card-cuerpo">
+                <div class="d-flex flex-wrap align-items-start justify-content-between gap-3">
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                            <h2 class="pg-card-titulo mb-0">Lote {{ lote.codigo }}</h2>
+                            {% if item.estado == "ACEPTADA" %}
+                            <span class="pg-pill pg-pill-ok"><i class="bi bi-check-circle-fill"></i>{{ item.estado_display }}</span>
+                            {% elif item.estado == "RECHAZADA" or item.estado == "CANCELADA" %}
+                            <span class="pg-pill pg-pill-peligro"><i class="bi bi-x-circle-fill"></i>{{ item.estado_display }}</span>
+                            {% elif item.estado == "EN_NEGOCIACION" %}
+                            <span class="pg-pill pg-pill-alerta"><i class="bi bi-chat-dots-fill"></i>{{ item.estado_display }}</span>
+                            {% else %}
+                            <span class="pg-pill pg-pill-info"><i class="bi bi-send-fill"></i>{{ item.estado_display }}</span>
+                            {% endif %}
+                        </div>
+                        <p class="text-muted small mb-2">
+                            <i class="bi bi-geo-alt text-pergamo me-1"></i>{{ lote.cosecha.finca.nombre }}{% if lote.cosecha.finca.municipio %}, {{ lote.cosecha.finca.municipio.nombre }}{% endif %}
+                            &middot; enviado el {{ m.creado_en|date:"d M Y" }}
+                        </p>
+                        <div class="small">
+                            {% if m.cantidad_kg %}
+                            <div><span class="text-muted">Cantidad que pediste:</span> <span class="fw-semibold">{{ m.cantidad_kg }} kg</span></div>
+                            {% endif %}
+                            {% if item.precio_acordado_por_kg %}
+                            <div><span class="text-muted">Precio acordado:</span> <span class="fw-semibold">${{ item.precio_acordado_por_kg }} COP/kg</span></div>
+                            {% elif avance %}
+                            <div><span class="text-muted">Último precio propuesto:</span> <span class="fw-semibold">${{ avance.precio_por_kg }} COP/kg</span></div>
+                            {% endif %}
+                            {% if avance %}
+                            <div><span class="text-muted">Último avance:</span> <span class="fw-semibold">{{ avance.creado_en|date:"d M Y" }}</span>
+                                {% if avance.fecha_estimada_cierre %}<span class="text-muted">&middot; cierre estimado {{ avance.fecha_estimada_cierre|date:"d M Y" }}</span>{% endif %}
+                            </div>
+                            {% endif %}
+                        </div>
+                        {% if m.mensaje %}
+                        <p class="pg-cita mt-2 mb-0">"{{ m.mensaje }}"</p>
+                        {% endif %}
+                        {% if not item.negociacion %}
+                        <p class="text-muted small mt-2 mb-0">
+                            <i class="bi bi-hourglass-split me-1"></i>El productor aún no ha registrado avances. Te contactará al teléfono o correo que dejaste.
+                        </p>
+                        {% endif %}
+                    </div>
+                    <div class="text-end d-flex flex-column align-items-end gap-2">
+                        <a href="{% url 'lote_ficha_digital_web' lote.codigo %}" class="btn btn-outline-pergamo btn-sm rounded-pill px-3 fw-semibold">
+                            <i class="bi bi-qr-code me-1"></i>Ver ficha del lote
+                        </a>
+                        {% if item.total_avances %}
+                        <span class="text-muted small">{{ item.total_avances }} avance{{ item.total_avances|pluralize }} registrado{{ item.total_avances|pluralize }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </article>
+        {% endwith %}
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="pg-card">
+        <div class="pg-vacio">
+            <span class="pg-vacio-icono"><i class="bi bi-heart"></i></span>
+            <h3>Todavía no has manifestado interés en ningún lote</h3>
+            <p>Explora el catálogo comercial y, cuando un lote te interese, usa "Manifestar interés": aquí verás cómo avanza cada negociación.</p>
+            <a href="{% url 'catalogo' %}" class="btn btn-pergamo rounded-pill px-4 fw-semibold">
+                <i class="bi bi-grid me-1"></i>Ir al catálogo
+            </a>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

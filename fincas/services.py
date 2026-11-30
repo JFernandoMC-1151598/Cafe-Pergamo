@@ -17,13 +17,17 @@ import base64
 from datetime import date, timedelta
 from decimal import Decimal
 import io
+import logging
 import os
 import re
+import secrets
 from typing import Any, Dict, List, Optional, Union
 import uuid
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import transaction
+from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
 from django.db.models import (
     Avg,
     Case,
@@ -50,6 +54,7 @@ from qrcode.constants import (
 
 
 from .models import (
+    AfiliacionAsociacion,
     AvanceNegociacion,
     BitacoraFichaDigital,
     BitacoraPublicacionLote,
@@ -59,6 +64,7 @@ from .models import (
     EtapaBeneficio,
     Finca,
     HistorialEstadoLote,
+    InvitacionAsociacion,
     Lote,
     ManifestacionInteres,
     Municipio,
@@ -66,6 +72,8 @@ from .models import (
     VentaLote,
 )
 from catalogos.models import EstadoLote, ProcesoBeneficio, VariedadCafe
+
+logger = logging.getLogger(__name__)
 
 
 def generar_codigo_municipio_sugerido(nombre: str, departamento: str) -> str:
@@ -2550,7 +2558,7 @@ def obtener_codigo_qr_lote(
     return qr
 
 
-def resolver_lote_desde_qr(identificador_qr: str) -> tuple[CodigoQRLote, Lote]:
+def resolver_lote_desde_qr(identificador_qr: str, *, aprovisionar: bool = True) -> tuple[CodigoQRLote, Lote]:
     """
     Resuelve el código QR persistido y su lote asociado a partir del identificador formal
     o código codificado en el escaneo (HU18-ST3 / SCRUM-177).
@@ -2560,6 +2568,9 @@ def resolver_lote_desde_qr(identificador_qr: str) -> tuple[CodigoQRLote, Lote]:
     - Soporte para identificador formal ('QR-<CODIGO>') o código directo de lote.
     - Verifica que el código QR exista y tenga activo=True.
     - Verifica que el lote asociado exista y tenga activo=True.
+
+    `aprovisionar=False` evita que la resolución cree un QR faltante: las
+    consultas públicas (GET anónimo) no deben escribir en la base de datos.
     """
     if not identificador_qr or not str(identificador_qr).strip():
         raise ValidationError({"qr": "El identificador del código QR no puede estar vacío."})
@@ -2594,7 +2605,7 @@ def resolver_lote_desde_qr(identificador_qr: str) -> tuple[CodigoQRLote, Lote]:
         ).filter(lote__codigo__iexact=identificador_limpio).first()
 
     # 4. Si aún no existe pero el lote sí existe, auto-aprovisionar con sincronizar_o_generar_qr_lote
-    if not qr_obj:
+    if not qr_obj and aprovisionar:
         try:
             codigo_candidato = (
                 extraer_codigo_lote_desde_qr(identificador_limpio)
@@ -2688,26 +2699,83 @@ def verificar_permiso_visibilidad_qr(
     )
 
 
+def evaluar_acceso_lote(lote: Lote, usuario_id: Optional[Union[uuid.UUID, str]] = None) -> Dict[str, Any]:
+    """
+    Puerta única de acceso a la información de un lote por canales públicos
+    (ficha web/API, escaneo de QR, detalle por API). Seguridad del QR.
+
+    Reglas:
+    1. El productor dueño del lote siempre accede (aunque el lote o el QR estén inactivos).
+    2. Un lote dado de baja deja de ser consultable por terceros (404).
+    3. Un QR desactivado revoca el acceso de terceros por cualquier ruta (404).
+    4. Un QR PRIVADO solo lo ve el dueño (403).
+    5. Sin registro de QR se asume visibilidad pública (no se crea nada al consultar).
+
+    Retorna: {permitido, es_propietario, motivo, status, qr}
+    """
+    qr = None
+    try:
+        qr = lote.codigo_qr
+    except ObjectDoesNotExist:
+        qr = None
+
+    productor_dueno_id = None
+    try:
+        productor_dueno_id = lote.cosecha.finca.productor_id
+    except Exception:
+        productor_dueno_id = None
+    es_propietario = bool(
+        usuario_id and productor_dueno_id and str(productor_dueno_id) == str(usuario_id)
+    )
+
+    def _resultado(permitido, motivo, status):
+        return {
+            "permitido": permitido,
+            "es_propietario": es_propietario,
+            "motivo": motivo,
+            "status": status,
+            "qr": qr,
+        }
+
+    if es_propietario:
+        return _resultado(True, "Acceso concedido al productor propietario del lote.", 200)
+    if not lote.activo:
+        return _resultado(False, "El lote consultado no se encuentra disponible.", 404)
+    if qr is not None and not qr.activo:
+        return _resultado(False, "El código QR de este lote se encuentra inactivo para consultas.", 404)
+    if qr is not None:
+        puede, _, motivo = verificar_permiso_visibilidad_qr(qr, usuario_id)
+        if not puede:
+            return _resultado(False, motivo, 403)
+    return _resultado(True, "Acceso público concedido.", 200)
+
+
 def sanitizar_ficha_por_visibilidad(
     ficha: Dict[str, Any],
-    qr: CodigoQRLote,
+    qr: Optional[CodigoQRLote],
     es_propietario: bool = False,
 ) -> Dict[str, Any]:
     """
-    Aplica filtros de seguridad sobre la ficha consolidada según el nivel de visibilidad y rol (HU18-ST4 / SCRUM-178).
-    - Si no es propietario, enmascara datos de identidad sensible del productor (documento de identidad).
-    - Adjunta el nivel de visibilidad configurado y el indicador de si quien consulta es el propietario.
+    Aplica filtros de seguridad sobre la ficha consolidada según quién consulta (HU18-ST4 / SCRUM-178).
+    Si no es el propietario se retiran los datos personales y de ubicación exacta:
+    documento, correo y teléfono del productor, y las coordenadas de la finca
+    (queda el municipio y la vereda). Funciona también cuando el lote no tiene QR.
     """
     ficha_modificada = dict(ficha)
-    ficha_modificada["nivel_visibilidad"] = qr.nivel_visibilidad
+    ficha_modificada["nivel_visibilidad"] = qr.nivel_visibilidad if qr is not None else VISIBILIDAD_QR_PUBLICA
     ficha_modificada["es_propietario"] = es_propietario
 
-    if not es_propietario and "productor" in ficha_modificada:
-        productor = dict(ficha_modificada["productor"])
-        # Ocultar documento personal para acceso público no autenticado
-        productor["numero_documento"] = None
-        productor["tipo_documento"] = None
-        ficha_modificada["productor"] = productor
+    if not es_propietario:
+        if "productor" in ficha_modificada:
+            productor = dict(ficha_modificada["productor"])
+            for campo in ("numero_documento", "tipo_documento", "correo", "telefono"):
+                productor[campo] = None
+            ficha_modificada["productor"] = productor
+        if "finca" in ficha_modificada:
+            finca = dict(ficha_modificada["finca"])
+            finca["latitud"] = None
+            finca["longitud"] = None
+            ficha_modificada["finca"] = finca
 
     return ficha_modificada
 
@@ -3375,6 +3443,66 @@ def obtener_negociacion_manifestacion(*, manifestacion_id: Any, productor_id: An
     }
 
 
+def listar_manifestaciones_interes_comprador(*, comprador_id) -> list:
+    """
+    Panel "Mis intereses" del comprador: las manifestaciones de interés que
+    el propio comprador envió, más recientes primero, cada una con el estado
+    de la negociación que abrió el productor (si la hay) y su último avance.
+
+    Es de solo lectura y SIEMPRE filtra por `comprador_id`: un comprador
+    nunca ve las manifestaciones de otro. Si no hay comprador identificado
+    devuelve una lista vacía.
+
+    Cada elemento es un dict con: manifestacion, lote, negociacion (o None),
+    ultimo_avance (o None), estado (código), estado_display, cerrada,
+    precio_acordado_por_kg (o None).
+    """
+    if not comprador_id:
+        return []
+
+    manifestaciones = (
+        ManifestacionInteres.objects.select_related(
+            "lote", "lote__cosecha__finca", "lote__cosecha__finca__municipio"
+        )
+        .filter(comprador_id=comprador_id)
+        .prefetch_related(
+            Prefetch(
+                "negociaciones",
+                queryset=NegociacionLote.objects.order_by("-creado_en", "-id").prefetch_related(
+                    Prefetch("avances", queryset=AvanceNegociacion.objects.order_by("-creado_en", "-id"))
+                ),
+            )
+        )
+        .order_by("-creado_en", "-id")
+    )
+
+    filas = []
+    for manifestacion in manifestaciones:
+        negociaciones = list(manifestacion.negociaciones.all())
+        negociacion = negociaciones[0] if negociaciones else None
+        avances = list(negociacion.avances.all()) if negociacion else []
+        if negociacion:
+            estado = negociacion.estado
+            estado_display = negociacion.get_estado_display()
+        else:
+            estado = "ENVIADA"
+            estado_display = "Enviada"
+        filas.append(
+            {
+                "manifestacion": manifestacion,
+                "lote": manifestacion.lote,
+                "negociacion": negociacion,
+                "ultimo_avance": avances[0] if avances else None,
+                "total_avances": len(avances),
+                "estado": estado,
+                "estado_display": estado_display,
+                "cerrada": negociacion is not None and negociacion.estado in ESTADOS_NEGOCIACION_CERRADOS,
+                "precio_acordado_por_kg": negociacion.precio_acordado_por_kg if negociacion else None,
+            }
+        )
+    return filas
+
+
 # ==============================================================================
 # SERVICIOS DE COMERCIALIZACIÓN Y CIERRE DE VENTA (HU-24 / SCRUM-233)
 # Subtarea: SCRUM-278 / HU24-ST5: Modelo VentaLote y servicio base de persistencia.
@@ -4017,6 +4145,342 @@ def resumen_flujo_produccion(productor_id, hoy: Optional[date] = None) -> dict:
 # SERVICIOS DE ANALÍTICA E INDICADORES (HU-26 / SCRUM-235 / SCRUM-286 / SCRUM-288)
 # ==============================================================================
 
+def _id_de_usuario(usuario):
+    """UUID del usuario a partir de un id suelto o de un objeto usuario; None si no se puede."""
+    if usuario is None:
+        return None
+    if isinstance(usuario, (uuid.UUID, int, str)):
+        return usuario
+    if getattr(usuario, "is_authenticated", True):
+        return getattr(usuario, "id", None) or getattr(usuario, "pk", None)
+    return None
+
+
+def ids_productores_afiliados(asociacion_id) -> List[Any]:
+    """IDs de los productores con afiliación vigente a la asociación indicada."""
+    if not asociacion_id:
+        return []
+    try:
+        return list(
+            AfiliacionAsociacion.objects.filter(asociacion_id=asociacion_id, activo=True)
+            .values_list("productor_id", flat=True)
+        )
+    except (ValueError, ValidationError):
+        return []
+
+
+def resolver_usuario_por_correo(correo: str):
+    """Perfil de negocio (`usuarios.Usuario`) por correo; None si no existe. Aislado para poder simularlo en pruebas."""
+    from usuarios.models import Usuario
+    return Usuario.objects.select_related("rol").filter(correo__iexact=(correo or "").strip()).first()
+
+
+def _nombre_de_perfil(perfil, por_defecto="Usuario") -> str:
+    if perfil is None:
+        return por_defecto
+    nombre = f"{getattr(perfil, 'nombres', '')} {getattr(perfil, 'apellidos', '')}".strip()
+    return nombre or getattr(perfil, "correo", "") or por_defecto
+
+
+def _perfiles_por_id(ids) -> Dict[Any, Any]:
+    """Perfiles de negocio indexados por id; vacío si la consulta falla (p. ej. tabla no disponible)."""
+    ids = [i for i in ids if i]
+    if not ids:
+        return {}
+    from usuarios.models import Usuario
+    try:
+        return {str(u.id): u for u in Usuario.objects.filter(id__in=ids)}
+    except Exception:
+        return {}
+
+
+# ------------------------------------------------------------------------------
+# Invitaciones: la asociación invita, el productor decide.
+# La afiliación solo existe cuando el productor acepta; nadie queda afiliado sin
+# su consentimiento.
+# ------------------------------------------------------------------------------
+
+def expirar_invitaciones_vencidas(*, asociacion_id=None, productor_id=None) -> int:
+    """Marca como EXPIRADA toda invitación pendiente cuya vigencia ya terminó. Retorna cuántas cambió."""
+    filtro = {"estado": InvitacionAsociacion.Estado.PENDIENTE, "vence_en__lt": timezone.now()}
+    if asociacion_id:
+        filtro["asociacion_id"] = asociacion_id
+    if productor_id:
+        filtro["productor_id"] = productor_id
+    return InvitacionAsociacion.objects.filter(**filtro).update(
+        estado=InvitacionAsociacion.Estado.EXPIRADA, respondido_en=timezone.now()
+    )
+
+
+def _enviar_correo_invitacion(invitacion, *, nombre_asociacion, nombre_productor, enlace) -> bool:
+    """Envía el aviso por correo. Un fallo de correo nunca debe impedir que la invitación exista; retorna si salió."""
+    dias = max(1, round((invitacion.vence_en - invitacion.creado_en).total_seconds() / 86400))
+    asunto = f"{nombre_asociacion} te invita a su asociación en Café Pérgamo"
+    cuerpo = (
+        f"Hola {nombre_productor},\n\n"
+        f"{nombre_asociacion} te invitó a unirte a su asociación en Café Pérgamo.\n\n"
+        "Si aceptas, la asociación podrá ver los indicadores y reportes de producción de tus fincas "
+        "(no podrá modificar tus fincas, cosechas ni lotes). Puedes retirarte cuando quieras.\n\n"
+        "Para responder, inicia sesión con tu cuenta en este enlace y elige Aceptar o Rechazar:\n"
+        f"{enlace}\n\n"
+        f"La invitación vence en {dias} día{'s' if dias != 1 else ''}. "
+        "Si no esperabas este mensaje, ignóralo: sin tu aceptación no pasa nada.\n\n"
+        "Café Pérgamo"
+    )
+    try:
+        send_mail(asunto, cuerpo, None, [invitacion.correo_productor], fail_silently=False)
+        return True
+    except Exception:
+        logger.exception("No se pudo enviar el correo de invitación %s", invitacion.pk)
+        return False
+
+
+def crear_invitacion_asociacion(*, asociacion_id, correo_productor: str, construir_enlace=None):
+    """
+    Crea una invitación para que un productor se una a la asociación y le avisa por correo.
+
+    `construir_enlace(token)` devuelve la URL absoluta que va en el correo (la arma la vista, que
+    conoce el dominio). Retorna (invitacion, correo_enviado). Si el correo falla, la invitación igual
+    queda creada y visible para el productor dentro de la plataforma.
+    """
+    correo = (correo_productor or "").strip()
+    if not correo:
+        raise ValidationError({"correo": "Indique el correo del productor."})
+    productor = resolver_usuario_por_correo(correo)
+    rol = getattr(getattr(productor, "rol", None), "codigo", None)
+    if productor is None or str(rol).upper() != "PRODUCTOR" or not getattr(productor, "activo", True):
+        raise ValidationError({"correo": "No hay un productor activo registrado con ese correo."})
+    if str(productor.id) == str(asociacion_id):
+        raise ValidationError({"correo": "La asociación no puede invitarse a sí misma."})
+    if str(productor.id) in {str(i) for i in ids_productores_afiliados(asociacion_id)}:
+        raise ValidationError({"correo": "Ese productor ya pertenece a la asociación."})
+
+    expirar_invitaciones_vencidas(asociacion_id=asociacion_id, productor_id=productor.id)
+    if InvitacionAsociacion.objects.filter(
+        asociacion_id=asociacion_id, productor_id=productor.id,
+        estado=InvitacionAsociacion.Estado.PENDIENTE,
+    ).exists():
+        raise ValidationError({"correo": "Ya enviaste una invitación pendiente a ese productor."})
+
+    ahora = timezone.now()
+    try:
+        with transaction.atomic():
+            invitacion = InvitacionAsociacion.objects.create(
+                asociacion_id=asociacion_id,
+                productor_id=productor.id,
+                correo_productor=productor.correo,
+                token=secrets.token_urlsafe(32),
+                vence_en=ahora + timedelta(days=getattr(settings, "INVITACION_ASOCIACION_DIAS", 7)),
+            )
+    except IntegrityError:
+        raise ValidationError({"correo": "Ya enviaste una invitación pendiente a ese productor."})
+
+    nombre_asociacion = _nombre_de_perfil(
+        _perfiles_por_id([asociacion_id]).get(str(asociacion_id)), "Una asociación"
+    )
+    enlace = construir_enlace(invitacion.token) if construir_enlace else invitacion.token
+    enviado = _enviar_correo_invitacion(
+        invitacion,
+        nombre_asociacion=nombre_asociacion,
+        nombre_productor=_nombre_de_perfil(productor, "productor"),
+        enlace=enlace,
+    )
+    return invitacion, enviado
+
+
+def obtener_invitacion_por_token(token: str):
+    """Invitación (ya actualizada por vencimiento) a partir del token del enlace; None si no existe."""
+    token = (token or "").strip()
+    if not token:
+        return None
+    invitacion = InvitacionAsociacion.objects.filter(token=token).first()
+    if invitacion is not None:
+        expirar_invitaciones_vencidas(productor_id=invitacion.productor_id)
+        invitacion.refresh_from_db()
+    return invitacion
+
+
+def _invitacion_pendiente_del_productor(invitacion_id, productor_id, *, bloquear=False):
+    consulta = InvitacionAsociacion.objects.all()
+    if bloquear:
+        consulta = consulta.select_for_update()
+    # Se filtra por productor: nadie puede responder una invitación dirigida a otra cuenta.
+    invitacion = consulta.filter(pk=invitacion_id, productor_id=productor_id).first()
+    if invitacion is None:
+        raise ValidationError({"invitacion": "No encontramos esa invitación en tu cuenta."})
+    if invitacion.estado != InvitacionAsociacion.Estado.PENDIENTE:
+        raise ValidationError({"invitacion": f"Esa invitación ya no está pendiente ({invitacion.get_estado_display().lower()})."})
+    return invitacion
+
+
+def aceptar_invitacion_asociacion(*, invitacion_id, productor_id) -> "AfiliacionAsociacion":
+    """El productor acepta: se crea (o reactiva) la afiliación y la invitación queda ACEPTADA."""
+    # Fuera de la transacción: si la invitación venció, el cambio a EXPIRADA debe conservarse aunque se rechace la acción.
+    expirar_invitaciones_vencidas(productor_id=productor_id)
+    with transaction.atomic():
+        invitacion = _invitacion_pendiente_del_productor(invitacion_id, productor_id, bloquear=True)
+        afiliacion, creada = AfiliacionAsociacion.objects.get_or_create(
+            asociacion_id=invitacion.asociacion_id, productor_id=productor_id, defaults={"activo": True},
+        )
+        if not creada and not afiliacion.activo:
+            afiliacion.activo = True
+            afiliacion.save(update_fields=["activo", "actualizado_en"])
+        invitacion.estado = InvitacionAsociacion.Estado.ACEPTADA
+        invitacion.respondido_en = timezone.now()
+        invitacion.save(update_fields=["estado", "respondido_en"])
+    return afiliacion
+
+
+def rechazar_invitacion_asociacion(*, invitacion_id, productor_id) -> "InvitacionAsociacion":
+    expirar_invitaciones_vencidas(productor_id=productor_id)
+    with transaction.atomic():
+        invitacion = _invitacion_pendiente_del_productor(invitacion_id, productor_id, bloquear=True)
+        invitacion.estado = InvitacionAsociacion.Estado.RECHAZADA
+        invitacion.respondido_en = timezone.now()
+        invitacion.save(update_fields=["estado", "respondido_en"])
+    return invitacion
+
+
+def cancelar_invitacion_asociacion(*, invitacion_id, asociacion_id) -> "InvitacionAsociacion":
+    """La asociación retira una invitación que aún no fue respondida."""
+    expirar_invitaciones_vencidas(asociacion_id=asociacion_id)
+    with transaction.atomic():
+        invitacion = (
+            InvitacionAsociacion.objects.select_for_update()
+            .filter(pk=invitacion_id, asociacion_id=asociacion_id).first()
+        )
+        if invitacion is None:
+            raise ValidationError({"invitacion": "No encontramos esa invitación."})
+        if invitacion.estado != InvitacionAsociacion.Estado.PENDIENTE:
+            raise ValidationError({"invitacion": "Solo se pueden cancelar invitaciones pendientes."})
+        invitacion.estado = InvitacionAsociacion.Estado.CANCELADA
+        invitacion.respondido_en = timezone.now()
+        invitacion.save(update_fields=["estado", "respondido_en"])
+    return invitacion
+
+
+def listar_invitaciones_de_asociacion(asociacion_id, *, limite_historial=10) -> Dict[str, List[Dict[str, Any]]]:
+    """Invitaciones pendientes y las últimas respondidas de una asociación, para su panel."""
+    if not asociacion_id:
+        return {"pendientes": [], "historial": []}
+    expirar_invitaciones_vencidas(asociacion_id=asociacion_id)
+    pendiente = InvitacionAsociacion.Estado.PENDIENTE
+    base = InvitacionAsociacion.objects.filter(asociacion_id=asociacion_id)
+    pendientes = list(base.filter(estado=pendiente))
+    historial = list(base.exclude(estado=pendiente).order_by("-respondido_en", "-creado_en")[:limite_historial])
+    perfiles = _perfiles_por_id({i.productor_id for i in pendientes + historial})
+
+    def fila(i):
+        return {
+            "id": i.pk,
+            "correo": i.correo_productor,
+            "nombre": _nombre_de_perfil(perfiles.get(str(i.productor_id)), i.correo_productor),
+            "estado": i.estado,
+            "estado_texto": i.get_estado_display(),
+            "creado_en": i.creado_en,
+            "vence_en": i.vence_en,
+            "respondido_en": i.respondido_en,
+        }
+
+    return {"pendientes": [fila(i) for i in pendientes], "historial": [fila(i) for i in historial]}
+
+
+def listar_invitaciones_pendientes_productor(productor_id) -> List[Dict[str, Any]]:
+    """Invitaciones vigentes que un productor tiene por responder."""
+    if not productor_id:
+        return []
+    expirar_invitaciones_vencidas(productor_id=productor_id)
+    invitaciones = list(
+        InvitacionAsociacion.objects.filter(
+            productor_id=productor_id, estado=InvitacionAsociacion.Estado.PENDIENTE
+        )
+    )
+    perfiles = _perfiles_por_id({i.asociacion_id for i in invitaciones})
+    return [
+        {
+            "id": i.pk,
+            "asociacion": _nombre_de_perfil(perfiles.get(str(i.asociacion_id)), "Una asociación"),
+            "asociacion_correo": getattr(perfiles.get(str(i.asociacion_id)), "correo", ""),
+            "creado_en": i.creado_en,
+            "vence_en": i.vence_en,
+        }
+        for i in invitaciones
+    ]
+
+
+def asociaciones_del_productor(productor_id) -> List[Dict[str, Any]]:
+    """Asociaciones a las que pertenece un productor (para que sepa quién ve sus datos)."""
+    if not productor_id:
+        return []
+    afiliaciones = list(AfiliacionAsociacion.objects.filter(productor_id=productor_id, activo=True))
+    perfiles = _perfiles_por_id({a.asociacion_id for a in afiliaciones})
+    return [
+        {"asociacion_id": str(a.asociacion_id),
+         "nombre": _nombre_de_perfil(perfiles.get(str(a.asociacion_id)), "Asociación"),
+         "desde": a.creado_en}
+        for a in afiliaciones
+    ]
+
+
+def salir_de_asociacion(*, productor_id, asociacion_id) -> bool:
+    """El propio productor se retira de una asociación (misma afiliación que la asociación puede retirar)."""
+    return retirar_productor_de_asociacion(asociacion_id=asociacion_id, productor_id=productor_id)
+
+
+def retirar_productor_de_asociacion(*, asociacion_id, productor_id) -> bool:
+    """Marca la afiliación como retirada (se conserva el historial). Retorna True si había una vigente."""
+    return bool(
+        AfiliacionAsociacion.objects.filter(
+            asociacion_id=asociacion_id, productor_id=productor_id, activo=True
+        ).update(activo=False)
+    )
+
+
+def resumen_productores_afiliados(asociacion_id) -> List[Dict[str, Any]]:
+    """Productores afiliados con el tamaño de su producción, para el panel de la asociación."""
+    from usuarios.models import Usuario
+
+    ids = ids_productores_afiliados(asociacion_id)
+    if not ids:
+        return []
+    try:
+        perfiles = {
+            u.id: u for u in Usuario.objects.filter(id__in=ids)
+        }
+    except Exception:
+        perfiles = {}
+    filas = []
+    for pid in ids:
+        fincas = Finca.objects.filter(productor_id=pid, activo=True)
+        cosechas = Cosecha.objects.filter(finca__productor_id=pid, finca__activo=True, activo=True)
+        kg = cosechas.aggregate(t=Sum("cantidad_total"))["t"] or Decimal("0.00")
+        lotes = Lote.objects.filter(cosecha__finca__productor_id=pid, cosecha__finca__activo=True, activo=True)
+        perfil = perfiles.get(pid)
+        filas.append({
+            "productor_id": str(pid),
+            "nombre": f"{perfil.nombres} {perfil.apellidos}".strip() if perfil else "Productor",
+            "correo": getattr(perfil, "correo", ""),
+            "fincas": fincas.count(),
+            "lotes": lotes.count(),
+            "kg_cosechados": kg,
+        })
+    filas.sort(key=lambda f: f["nombre"].lower())
+    return filas
+
+
+def _ambito_productores(rol: str, usuario, productor_filtro_id=None) -> Optional[List[Any]]:
+    """
+    Productores cuyos datos puede ver el rol en analítica y reportes.
+    None = sin restricción (administrador). Para la asociación, solo sus afiliados.
+    """
+    if rol != "ASOCIACION":
+        return None
+    ids = ids_productores_afiliados(_id_de_usuario(usuario))
+    if productor_filtro_id:
+        ids = [i for i in ids if str(i) == str(productor_filtro_id)]
+    return ids
+
+
 def resolver_rol_usuario(usuario) -> str:
     """
     Determina de forma uniforme el código de rol de un usuario del sistema,
@@ -4085,7 +4549,15 @@ def obtener_metricas_dashboard(
     qs_negociaciones = NegociacionLote.objects.select_related("lote", "lote__cosecha__finca")
 
     # Aislamiento RBAC por productor
-    if not es_asociacion_o_admin and usuario is not None:
+    ids_asociacion = _ambito_productores(rol, usuario, productor_filtro_id)
+    if ids_asociacion is not None:
+        # La asociación solo ve las fincas de los productores afiliados a ella.
+        qs_fincas = qs_fincas.filter(productor_id__in=ids_asociacion)
+        qs_cosechas = qs_cosechas.filter(finca__productor_id__in=ids_asociacion)
+        qs_lotes = qs_lotes.filter(cosecha__finca__productor_id__in=ids_asociacion)
+        qs_ventas = qs_ventas.filter(lote__cosecha__finca__productor_id__in=ids_asociacion)
+        qs_negociaciones = qs_negociaciones.filter(lote__cosecha__finca__productor_id__in=ids_asociacion)
+    elif not es_asociacion_o_admin and usuario is not None:
         if isinstance(usuario, (uuid.UUID, int, str)):
             productor_id = usuario
         elif getattr(usuario, "is_authenticated", True):
@@ -4431,7 +4903,11 @@ def obtener_opciones_filtro_dashboard(usuario=None, *, rol_override: Optional[st
     qs_fincas = Finca.objects.filter(activo=True)
     qs_lotes = Lote.objects.filter(cosecha__finca__activo=True)
 
-    if not es_asociacion_o_admin and usuario is not None:
+    ids_asociacion = _ambito_productores(rol, usuario)
+    if ids_asociacion is not None:
+        qs_fincas = qs_fincas.filter(productor_id__in=ids_asociacion)
+        qs_lotes = qs_lotes.filter(cosecha__finca__productor_id__in=ids_asociacion)
+    elif not es_asociacion_o_admin and usuario is not None:
         if isinstance(usuario, (uuid.UUID, int, str)):
             productor_id = usuario
         elif getattr(usuario, "is_authenticated", True):

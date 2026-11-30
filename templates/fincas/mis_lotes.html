@@ -73,9 +73,11 @@
                     </span>
                     {% endif %}
                 </a>
+                {% if rol_actual|tiene_permiso:"lotes.crear" %}
                 <a href="{% url 'lote_registro' %}" class="btn pg-boton-claro">
                     <i class="bi bi-plus-circle me-1"></i> Registrar Lote
                 </a>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -641,9 +643,11 @@
             <h3>Todavía no tienes lotes registrados</h3>
             <p>Registra una cosecha y luego un lote a partir de ella para verlo aquí.</p>
             {% endif %}
+            {% if rol_actual|tiene_permiso:"lotes.crear" %}
             <a href="{% url 'lote_registro' %}" class="btn btn-pergamo px-4 fw-semibold">
                 <i class="bi bi-plus-circle me-1"></i> Registrar Lote
             </a>
+            {% endif %}
         </div>
     </div>
     {% endif %}

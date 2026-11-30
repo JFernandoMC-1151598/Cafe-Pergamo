@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load rbac_tags %}
+
+{% block title %}Invitaciones — Café Pérgamo{% endblock %}
+
+{% block messages %}{% endblock %}
+
+{% block content %}
+<section class="pg-hero">
+    <div class="container">
+        <div class="pg-hero-fila">
+            <div>
+                <span class="pg-eyebrow"><i class="bi bi-envelope-paper"></i> Invitaciones</span>
+                <h1 class="pg-hero-titulo">Asociaciones</h1>
+                <p class="pg-hero-texto">Una asociación solo puede ver los indicadores y reportes de tus fincas si tú aceptas su invitación. No puede modificar tus fincas, cosechas ni lotes, y puedes salir cuando quieras.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="container pg-main">
+    {% if messages %}
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm" role="alert">
+        {{ message }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    <section class="pg-card mb-4" id="invitaciones-recibidas">
+        <div class="pg-card-cuerpo">
+            <h2 class="pg-card-titulo mb-3">Invitaciones por responder</h2>
+            {% for i in invitaciones %}
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 py-3 {% if not forloop.last %}border-bottom{% endif %}">
+                <div>
+                    <div class="fw-semibold">{{ i.asociacion }}</div>
+                    <div class="text-muted small">{{ i.asociacion_correo }} · Recibida el {{ i.creado_en|date:"d/m/Y" }} · Vence el {{ i.vence_en|date:"d/m/Y" }}</div>
+                </div>
+                <div class="d-flex gap-2">
+                    <form method="post" action="{% url 'responder_invitacion' i.id %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="accion" value="rechazar">
+                        <button type="submit" class="btn btn-outline-secondary btn-sm">
+                            <i class="bi bi-x-lg me-1"></i> Rechazar
+                        </button>
+                    </form>
+                    <form method="post" action="{% url 'responder_invitacion' i.id %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="accion" value="aceptar">
+                        <button type="submit" class="btn btn-pergamo btn-sm fw-semibold">
+                            <i class="bi bi-check-lg me-1"></i> Aceptar
+                        </button>
+                    </form>
+                </div>
+            </div>
+            {% empty %}
+            <p class="text-muted mb-0">No tienes invitaciones pendientes.</p>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="pg-card" id="mis-asociaciones">
+        <div class="pg-card-cuerpo">
+            <h2 class="pg-card-titulo mb-3">Asociaciones a las que perteneces</h2>
+            {% for a in asociaciones %}
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 py-3 {% if not forloop.last %}border-bottom{% endif %}">
+                <div>
+                    <div class="fw-semibold">{{ a.nombre }}</div>
+                    <div class="text-muted small">Afiliado desde el {{ a.desde|date:"d/m/Y" }}</div>
+                </div>
+                <form method="post" action="{% url 'salir_de_asociacion' a.asociacion_id %}"
+                      onsubmit="return confirm('¿Salir de esta asociación? Dejará de ver los indicadores de tus fincas.');">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-danger btn-sm">
+                        <i class="bi bi-box-arrow-right me-1"></i> Salir
+                    </button>
+                </form>
+            </div>
+            {% empty %}
+            <p class="text-muted mb-0">Todavía no perteneces a ninguna asociación.</p>
+            {% endfor %}
+        </div>
+    </section>
+</div>
+{% endblock %}

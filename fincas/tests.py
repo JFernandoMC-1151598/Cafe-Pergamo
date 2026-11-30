@@ -51,6 +51,7 @@ from fincas.forms import (
 )
 from fincas.models import (
     AvanceNegociacion,
+    AfiliacionAsociacion,
     BitacoraFichaDigital,
     BitacoraPublicacionLote,
     CaracteristicasCalidad,
@@ -66,6 +67,7 @@ from fincas.models import (
     VentaLote,
 )
 from fincas.services import (
+    listar_manifestaciones_interes_comprador,
     obtener_negociacion_manifestacion,
     registrar_avance_negociacion,
     cambiar_estado_lote,
@@ -162,6 +164,26 @@ def _iniciar_sesion_con_rol(client, rol, usuario_id=None):
     session["rol"] = rol
     session.save()
     return str(usuario_id)
+
+
+def _afiliar_todos_los_productores(asociacion_id):
+    """
+    Afilia a la asociación a todos los productores que tienen fincas en la base de pruebas.
+    Las pruebas de la vista panorámica (dashboard) simulan una asociación que agrupa
+    a todos los productores del fixture.
+    """
+    for productor_id in set(Finca.objects.values_list("productor_id", flat=True)):
+        AfiliacionAsociacion.objects.get_or_create(
+            asociacion_id=asociacion_id, productor_id=productor_id
+        )
+
+
+def _asociacion_de_todos():
+    """ID de una asociación nueva que agrupa a todos los productores con fincas."""
+    asociacion_id = uuid.uuid4()
+    _afiliar_todos_los_productores(asociacion_id)
+    return asociacion_id
+
 
 
 def _iniciar_sesion_productor(client, usuario_id=None):
@@ -3816,13 +3838,14 @@ class HU16EstadoComercialApiTests(TestCase):
     """Pruebas del endpoint de consulta de estado comercial de HU16-ST5."""
 
     def setUp(self):
+        self.productor_id = uuid.uuid4()
         municipio = Municipio.objects.create(
             codigo="HU16_ST5_MUN",
             nombre="Mutiscua (HU16-ST5)",
         )
         finca = Finca.objects.create(
             nombre="Finca HU16-ST5",
-            productor_id=uuid.uuid4(),
+            productor_id=self.productor_id,
             municipio=municipio,
         )
         cosecha = Cosecha.objects.create(
@@ -3855,6 +3878,8 @@ class HU16EstadoComercialApiTests(TestCase):
             motivo="Reserva registrada",
         )
 
+        # Quién hizo el cambio solo lo ve el productor dueño del lote.
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
         respuesta = self.client.get(self.url)
 
         self.assertEqual(respuesta.status_code, 200)
@@ -3888,13 +3913,14 @@ class HU16PruebasIntegradasEstadoComercialTests(TestCase):
     """Pruebas integradas de transiciones, historial y consulta de HU16-ST6."""
 
     def setUp(self):
+        self.productor_id = uuid.uuid4()
         municipio = Municipio.objects.create(
             codigo="HU16_ST6_MUN",
             nombre="Mutiscua (HU16-ST6)",
         )
         finca = Finca.objects.create(
             nombre="Finca HU16-ST6",
-            productor_id=uuid.uuid4(),
+            productor_id=self.productor_id,
             municipio=municipio,
         )
         cosecha = Cosecha.objects.create(
@@ -3944,6 +3970,7 @@ class HU16PruebasIntegradasEstadoComercialTests(TestCase):
             usuario_id="usuario-api-st6",
         )
 
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
         respuesta = self.client.get(self.url)
 
         self.assertEqual(respuesta.status_code, 200)
@@ -9857,7 +9884,12 @@ class TestScrum265InterfazManifestarInteresYCatalogo(TestCase):
     def test_ficha_digital_muestra_boton_y_modal_de_interes_comercial(self):
         """La Ficha Digital pública consolida la sección comercial con botón y modal de interés."""
         url = reverse("lote_ficha_digital_web", kwargs={"codigo": self.lote.codigo})
-        resp = self.client.get(url)
+        # Quien consulta la ficha como comprador/visitante no gestiona lotes: la sección comercial es suya.
+        with patch(
+            "usuarios.templatetags.rbac_tags.usuario_tiene_permiso",
+            side_effect=lambda rol, permiso: permiso not in ("lotes.consultar", "lotes.crear"),
+        ):
+            resp = self.client.get(url)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="btn-manifestar-interes-ficha"')
         self.assertContains(resp, 'id="modalManifestarInteresFicha"')
@@ -14656,7 +14688,7 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(_DashboardBa
         self.assertEqual(data_b["indicadores_comercializacion"]["volumen_total_producido_kg"], 600.0)
 
         # 3. Consulta como Asociación / Administrador -> Ve ambos lotes y distribución regional
-        data_asoc = self.obtener_metricas_dashboard(rol_override="ASOCIACION")
+        data_asoc = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
         self.assertEqual(data_asoc["resumen_general"]["total_lotes"], 2)
         self.assertEqual(data_asoc["resumen_general"]["total_fincas"], 2)
         self.assertEqual(data_asoc["resumen_general"]["total_municipios"], 2)
@@ -14687,12 +14719,12 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(_DashboardBa
 
         # Filtro con municipio donde sí hay datos
         filtros_ok = {"municipio_id": self.muni_toledo.pk}
-        data_toledo = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_ok)
+        data_toledo = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION", filtros=filtros_ok)
         self.assertEqual(data_toledo["resumen_general"]["total_lotes"], 1)
 
         # Filtro con municipio donde no hay lotes
         filtros_vacio = {"municipio_id": self.muni_pamplona.pk}
-        data_pamplona = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_vacio)
+        data_pamplona = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION", filtros=filtros_vacio)
         self.assertEqual(data_pamplona["resumen_general"]["total_lotes"], 0)
 
     def test_alias_canonico_obtener_indicadores_dashboard(self):
@@ -14700,8 +14732,8 @@ class TestScrum286DefinicionIndicadoresTrazabilidadComercializacion(_DashboardBa
         Valida que el alias de conveniencia obtener_indicadores_dashboard retorne
         exactamente el mismo DTO que obtener_metricas_dashboard.
         """
-        res1 = self.obtener_metricas_dashboard(rol_override="ASOCIACION")
-        res2 = self.obtener_indicadores_dashboard(rol_override="ASOCIACION")
+        res1 = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
+        res2 = self.obtener_indicadores_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
         self.assertEqual(res1, res2)
 
 
@@ -14885,7 +14917,7 @@ class TestScrum288ConsultasAgregacionYFiltrosAnaliticos(_DashboardBackendTestBas
 
         # Consulta como Asociación filtrando solo productor 1
         filtros_p1 = {"productor_id": self.productor_1_id}
-        data_p1 = self.obtener_metricas_dashboard(rol_override="ASOCIACION", filtros=filtros_p1)
+        data_p1 = self.obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION", filtros=filtros_p1)
         self.assertEqual(data_p1["resumen_general"]["total_lotes"], 1)
         self.assertEqual(data_p1["indicadores_comercializacion"]["volumen_total_producido_kg"], 350.0)
 
@@ -15019,6 +15051,7 @@ class TestScrum287EndpointApiIndicadoresDashboard(_DashboardBackendTestBase):
         Usuario con rol ASOCIACION recibe 200 OK con todas las secciones de analítica macro.
         """
         self._autenticar(self.productor_id, rol="ASOCIACION")
+        _afiliar_todos_los_productores(self.productor_id)
         resp = self.client.get(self.url_dashboard)
         self.assertEqual(resp.status_code, 200)
 
@@ -15049,6 +15082,7 @@ class TestScrum287EndpointApiIndicadoresDashboard(_DashboardBackendTestBase):
         Valida que los filtros pasados en la query string (?municipio_id=...) se apliquen.
         """
         self._autenticar(self.productor_id, rol="ASOCIACION")
+        _afiliar_todos_los_productores(self.productor_id)
 
         # Filtro con el municipio de la finca
         resp_ok = self.client.get(f"{self.url_dashboard}?municipio_id={self.municipio.pk}")
@@ -15174,6 +15208,7 @@ class TestScrum285InterfazDashboardWeb(TestCase):
     def test_acceso_asociacion_renderiza_desglose_regional_y_filtros(self):
         """Usuario con rol ASOCIACION visualiza la tabla de desglose regional y ranking de fincas."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_id)
+        _afiliar_todos_los_productores(self.productor_id)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.context["metricas"]["es_asociacion_o_admin"])
@@ -15186,6 +15221,7 @@ class TestScrum285InterfazDashboardWeb(TestCase):
     def test_filtro_municipio_en_vista_web(self):
         """Parámetro GET ?municipio_id= acota las métricas pasadas al contexto del template."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_id)
+        _afiliar_todos_los_productores(self.productor_id)
 
         # Filtro con municipio donde hay finca
         resp_ok = self.client.get(f"{self.url_dashboard_web}?municipio_id={self.municipio.id}")
@@ -15344,6 +15380,7 @@ class TestScrum289SuiteIntegralPruebasQAIndicadores(_DashboardBackendTestBase):
 
         # Asociación consulta
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_a)
+        _afiliar_todos_los_productores(self.productor_a)
         resp_asoc = self.client.get(self.url_dashboard_api)
         self.assertEqual(resp_asoc.status_code, 200)
         self.assertTrue(resp_asoc.data["es_asociacion_o_admin"])
@@ -15358,6 +15395,7 @@ class TestScrum289SuiteIntegralPruebasQAIndicadores(_DashboardBackendTestBase):
         métricas ante idénticos parámetros de filtro.
         """
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_a)
+        _afiliar_todos_los_productores(self.productor_a)
 
         params = f"?municipio_id={self.mun_toledo.id}&variedad_id={self.var_geisha.id}"
         resp_api = self.client.get(f"{self.url_dashboard_api}{params}")
@@ -15509,6 +15547,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
     def test_cp_hu26_01_visualizacion_macro_asociacion_administrador(self):
         """CP-HU26-01: Visualización consolidada de todos los municipios para Asociación/Admin."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        _afiliar_todos_los_productores(self.productor_1)
         resp = self.client.get(self.url_dashboard_web)
         self.assertEqual(resp.status_code, 200)
 
@@ -15537,6 +15576,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
     def test_cp_hu26_03_filtrado_dinamico_por_municipio_y_variedad(self):
         """CP-HU26-03: Filtrado multicriterio acota correctamente las agregaciones."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        _afiliar_todos_los_productores(self.productor_1)
 
         # Filtrar solo por Toledo
         resp = self.client.get(f"{self.url_dashboard_web}?municipio_id={self.mun_toledo.id}")
@@ -15586,6 +15626,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
     def test_cp_hu26_07_resiliencia_estado_vacio_sin_errores(self):
         """CP-HU26-07: Comprobación de que no ocurre ZeroDivisionError ante filtros sin resultados."""
         _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=self.productor_1)
+        _afiliar_todos_los_productores(self.productor_1)
         resp = self.client.get(f"{self.url_dashboard_web}?municipio_id=999999")
         self.assertEqual(resp.status_code, 200)
 
@@ -15644,7 +15685,7 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
                 estado_comercial=Lote.EstadoComercial.DISPONIBLE,
             )
 
-        metricas = obtener_metricas_dashboard(rol_override="ASOCIACION")
+        metricas = obtener_metricas_dashboard(usuario=_asociacion_de_todos(), rol_override="ASOCIACION")
         self.assertEqual(metricas["resumen_general"]["total_cosechas"], 18)
         self.assertEqual(metricas["top_fincas"][0]["nombre"], "Finca La Alborada ST6")
         self.assertEqual(metricas["top_fincas"][0]["volumen_producido_kg"], 1200.0)
@@ -15663,3 +15704,181 @@ class TestScrum290CasosPruebaFuncionalesDashboard(TestCase):
         self.assertIn('<option value="DISPONIBLE"', html)
         self.assertIn('<span class="h4 fw-bold pg-texto-marca" id="embudoSolicitadas">1</span>', html)
         self.assertIn('<span id="kpiTotalCosechas">17</span>', html)
+
+
+
+class MisInteresesCompradorTests(TestCase):
+    """
+    Panel "Mis intereses" del comprador: lista de solo lectura con las
+    manifestaciones de interés que él envió y el estado de sus negociaciones.
+    Cubre el servicio, la autorización por rol y la privacidad entre compradores.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        municipio, _ = Municipio.objects.get_or_create(
+            codigo="MUN-INT",
+            defaults={"nombre": "Toledo INT", "departamento": "Norte de Santander", "activo": True},
+        )
+        self.productor_id = uuid.uuid4()
+        self.comprador_id = uuid.uuid4()
+        self.otro_comprador_id = uuid.uuid4()
+        finca = Finca.objects.create(
+            nombre="Finca Intereses", productor_id=self.productor_id, municipio=municipio, vereda="La Palma", activo=True
+        )
+        variedad = VariedadCafe.objects.create(nombre="Castillo INT", especie=VariedadCafe.Especie.ARABICA, activo=True)
+        proceso = ProcesoBeneficio.objects.create(codigo="LAVADO_INT", nombre="Lavado INT", activo=True)
+        cosecha = Cosecha.objects.create(
+            finca=finca, variedad=variedad, fecha_cosecha="2026-08-10",
+            cantidad_total=Decimal("1200.00"), cantidad_disponible=Decimal("600.00"), activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-INT-001", cosecha=cosecha, proceso_beneficio=proceso,
+            cantidad=Decimal("350.00"), precio_referencial=Decimal("18500.00"),
+            publicado_en_catalogo=True, activo=True,
+        )
+        self.url = reverse("mis_intereses")
+
+    def _interes(self, comprador_id, **extra):
+        datos = {"lote": self.lote, "comprador_id": comprador_id, "cantidad_kg": Decimal("100.00")}
+        datos.update(extra)
+        return ManifestacionInteres.objects.create(**datos)
+
+    # ------------------------------- servicio -------------------------------
+    def test_servicio_devuelve_solo_los_intereses_del_comprador(self):
+        propio = self._interes(self.comprador_id)
+        self._interes(self.otro_comprador_id)
+        filas = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)
+        self.assertEqual([f["manifestacion"].pk for f in filas], [propio.pk])
+
+    def test_servicio_sin_comprador_devuelve_lista_vacia(self):
+        self._interes(self.comprador_id)
+        self.assertEqual(listar_manifestaciones_interes_comprador(comprador_id=None), [])
+
+    def test_sin_negociacion_el_estado_es_enviada(self):
+        self._interes(self.comprador_id)
+        fila = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)[0]
+        self.assertEqual(fila["estado"], "ENVIADA")
+        self.assertIsNone(fila["negociacion"])
+        self.assertFalse(fila["cerrada"])
+
+    def test_con_avances_refleja_estado_y_ultimo_avance(self):
+        manifestacion = self._interes(self.comprador_id)
+        registrar_avance_negociacion(
+            manifestacion_id=manifestacion.pk, productor_id=self.productor_id,
+            cantidad_kg="100.00", precio_por_kg="18000.00",
+        )
+        registrar_avance_negociacion(
+            manifestacion_id=manifestacion.pk, productor_id=self.productor_id,
+            cantidad_kg="120.00", precio_por_kg="18300.00",
+        )
+        fila = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)[0]
+        self.assertEqual(fila["estado"], "EN_NEGOCIACION")
+        self.assertEqual(fila["total_avances"], 2)
+        self.assertEqual(fila["ultimo_avance"].precio_por_kg, Decimal("18300.00"))
+        self.assertFalse(fila["cerrada"])
+
+    def test_una_negociacion_aceptada_queda_cerrada_con_precio_acordado(self):
+        manifestacion = self._interes(self.comprador_id)
+        registrar_avance_negociacion(
+            manifestacion_id=manifestacion.pk, productor_id=self.productor_id,
+            estado="ACEPTADA", cantidad_kg="100.00", precio_por_kg="18000.00",
+        )
+        fila = listar_manifestaciones_interes_comprador(comprador_id=self.comprador_id)[0]
+        self.assertEqual(fila["estado"], "ACEPTADA")
+        self.assertTrue(fila["cerrada"])
+        self.assertEqual(fila["precio_acordado_por_kg"], Decimal("18000.00"))
+
+    # --------------------------------- vista ---------------------------------
+    def test_el_comprador_ve_su_panel_y_no_el_de_otros(self):
+        self._interes(self.comprador_id, mensaje="Quiero este lote")
+        otro_lote = Lote.objects.create(
+            codigo="LOTE-INT-AJENO", cosecha=self.lote.cosecha, cantidad=Decimal("50.00"),
+            publicado_en_catalogo=True, activo=True,
+        )
+        ManifestacionInteres.objects.create(lote=otro_lote, comprador_id=self.otro_comprador_id)
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "LOTE-INT-001")
+        self.assertContains(resp, "Quiero este lote")
+        self.assertNotContains(resp, "LOTE-INT-AJENO")
+
+    def test_sin_intereses_muestra_el_estado_vacio(self):
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(self.url)
+        self.assertContains(resp, "Todavía no has manifestado interés")
+
+    def test_el_panel_es_de_solo_lectura_sin_formularios_de_negociacion(self):
+        manifestacion = self._interes(self.comprador_id)
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(self.url)
+        self.assertNotContains(resp, reverse("manifestacion_interes_negociacion", kwargs={"pk": manifestacion.pk}))
+        self.assertNotContains(resp, "Registrar avance")
+
+    def test_el_productor_no_entra_al_panel_del_comprador(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        resp = self.client.get(self.url)
+        self.assertNotEqual(resp.status_code, 200)
+
+    def test_un_visitante_sin_sesion_no_entra(self):
+        resp = self.client.get(self.url)
+        self.assertNotEqual(resp.status_code, 200)
+
+    # ---------------------------------- menú ----------------------------------
+    def test_el_menu_del_comprador_muestra_mis_intereses_y_oculta_catalogos_maestros(self):
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR", usuario_id=self.comprador_id)
+        resp = self.client.get(reverse("catalogo"))
+        self.assertContains(resp, "Mis intereses")
+        self.assertNotContains(resp, reverse("administrar_trazabilidad"))
+
+
+class FichaDigitalPorRolTests(TestCase):
+    """La ficha digital es compartida: cada rol ve la navegación y la sección comercial que le corresponde."""
+
+    def setUp(self):
+        self.client = Client()
+        municipio, _ = Municipio.objects.get_or_create(
+            codigo="MUN-FRL",
+            defaults={"nombre": "Toledo FRL", "departamento": "Norte de Santander", "activo": True},
+        )
+        self.productor_id = uuid.uuid4()
+        finca = Finca.objects.create(
+            nombre="Finca Roles", productor_id=self.productor_id, municipio=municipio, vereda="La Palma", activo=True
+        )
+        cosecha = Cosecha.objects.create(
+            finca=finca, fecha_cosecha="2026-08-10",
+            cantidad_total=Decimal("500.00"), cantidad_disponible=Decimal("300.00"), activo=True,
+        )
+        self.lote = Lote.objects.create(
+            codigo="LOTE-ROLES-1", cosecha=cosecha, cantidad=Decimal("200.00"),
+            precio_referencial=Decimal("18500.00"), publicado_en_catalogo=True, activo=True,
+        )
+        self.url = reverse("lote_ficha_digital_web", kwargs={"codigo": self.lote.codigo})
+
+    def test_el_comprador_vuelve_al_catalogo_y_ve_manifestar_interes(self):
+        _iniciar_sesion_con_rol(self.client, "COMPRADOR")
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Volver al catálogo")
+        self.assertNotContains(resp, "Volver a Lotes")
+        self.assertNotContains(resp, reverse("mis_lotes"))
+        self.assertContains(resp, 'id="btn-manifestar-interes-ficha"')
+        self.assertContains(resp, reverse("mis_intereses"))
+
+    def test_el_productor_ve_gestion_y_no_el_boton_de_comprar(self):
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Volver a Lotes")
+        self.assertContains(resp, "Ver interesados")
+        self.assertContains(resp, reverse("lote_detalle", kwargs={"pk": self.lote.pk}))
+        self.assertNotContains(resp, 'id="btn-manifestar-interes-ficha"')
+        self.assertNotContains(resp, "Interesado en adquirir")
+
+    def test_el_visitante_sin_sesion_ve_la_ficha_comercial_con_el_catalogo(self):
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Volver al catálogo")
+        self.assertContains(resp, 'id="btn-manifestar-interes-ficha"')
+        self.assertNotContains(resp, reverse("mis_lotes"))

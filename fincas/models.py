@@ -1468,3 +1468,97 @@ class VentaLote(OperacionComercialInmutableMixin, models.Model):
                 })
 
 
+
+
+# ==============================================================================
+# AFILIACIÓN DE PRODUCTORES A UNA ASOCIACIÓN
+# ==============================================================================
+
+class AfiliacionAsociacion(models.Model):
+    """
+    Vínculo entre una asociación (usuario con rol ASOCIACION) y un productor
+    (usuario con rol PRODUCTOR). Define el ámbito de datos de la asociación: sus
+    indicadores y reportes solo incluyen las fincas de los productores afiliados.
+    Los IDs son los de `usuarios.Usuario`; no hay FK porque esa tabla no la
+    administra Django (igual que `Finca.productor_id`).
+    """
+
+    asociacion_id = models.UUIDField(
+        db_index=True,
+        verbose_name="Asociación",
+        help_text="ID del usuario con rol ASOCIACION.",
+    )
+    productor_id = models.UUIDField(
+        db_index=True,
+        verbose_name="Productor afiliado",
+        help_text="ID del usuario con rol PRODUCTOR que pertenece a la asociación.",
+    )
+    activo = models.BooleanField(
+        default=True,
+        verbose_name="Afiliación vigente",
+        help_text="False cuando el productor se retiró; se conserva el historial.",
+    )
+    creado_en = models.DateTimeField(auto_now_add=True)
+    actualizado_en = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = True
+        db_table = "fincas_afiliacion_asociacion"
+        verbose_name = "Afiliación a asociación"
+        verbose_name_plural = "Afiliaciones a asociaciones"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["asociacion_id", "productor_id"],
+                name="uq_afiliacion_asociacion_productor",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Asociación {self.asociacion_id} ↔ Productor {self.productor_id}"
+
+
+# ==============================================================================
+# INVITACIONES DE UNA ASOCIACIÓN A UN PRODUCTOR
+# ==============================================================================
+
+class InvitacionAsociacion(models.Model):
+    """
+    Solicitud de afiliación enviada por una asociación a un productor. La afiliación
+    (`AfiliacionAsociacion`) solo se crea cuando el productor acepta la invitación.
+    """
+
+    class Estado(models.TextChoices):
+        PENDIENTE = "PENDIENTE", "Pendiente"
+        ACEPTADA = "ACEPTADA", "Aceptada"
+        RECHAZADA = "RECHAZADA", "Rechazada"
+        CANCELADA = "CANCELADA", "Cancelada"
+        EXPIRADA = "EXPIRADA", "Expirada"
+
+    asociacion_id = models.UUIDField(db_index=True, verbose_name="Asociación que invita")
+    productor_id = models.UUIDField(db_index=True, verbose_name="Productor invitado")
+    correo_productor = models.EmailField(verbose_name="Correo al que se envió la invitación")
+    estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PENDIENTE)
+    token = models.CharField(
+        max_length=64, unique=True,
+        help_text="Identificador aleatorio que va en el enlace del correo; aceptar exige además iniciar sesión.",
+    )
+    creado_en = models.DateTimeField(auto_now_add=True)
+    vence_en = models.DateTimeField()
+    respondido_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        managed = True
+        db_table = "fincas_invitacion_asociacion"
+        verbose_name = "Invitación a asociación"
+        verbose_name_plural = "Invitaciones a asociaciones"
+        ordering = ["-creado_en"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["asociacion_id", "productor_id"],
+                condition=models.Q(estado="PENDIENTE"),
+                name="uq_invitacion_pendiente_por_par",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Invitación {self.estado}: {self.asociacion_id} → {self.correo_productor}"

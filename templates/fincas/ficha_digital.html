@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% load static %}
+{% load rbac_tags %}
 
 {% block title %}Ficha Digital — Lote {{ ficha.codigo }} | Café Pérgamo{% endblock %}
 
@@ -107,7 +108,12 @@
         <nav aria-label="breadcrumb">
             <ol class="breadcrumb mb-0">
                 <li class="breadcrumb-item"><a href="{% url 'home' %}" class="text-decoration-none text-muted">Inicio</a></li>
+                {# El productor llega desde "Mis Lotes"; el comprador y el visitante, desde el catálogo comercial. #}
+                {% if rol_actual|tiene_permiso:"lotes.crear" %}
                 <li class="breadcrumb-item"><a href="{% url 'mis_lotes' %}" class="text-decoration-none text-muted">Mis Lotes</a></li>
+                {% else %}
+                <li class="breadcrumb-item"><a href="{% url 'catalogo' %}" class="text-decoration-none text-muted">Catálogo Comercial</a></li>
+                {% endif %}
                 <li class="breadcrumb-item active text-dark fw-semibold" aria-current="page">{{ ficha.codigo }}</li>
             </ol>
         </nav>
@@ -115,9 +121,15 @@
             <button onclick="window.print()" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-medium">
                 <i class="bi bi-printer me-1"></i> Imprimir Ficha
             </button>
-            <a href="{% url 'mis_lotes' %}" class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold">
+            {% if rol_actual|tiene_permiso:"lotes.crear" %}
+            <a href="{% url 'mis_lotes' %}" class="btn btn-pergamo btn-sm rounded-pill px-3 fw-semibold">
                 <i class="bi bi-arrow-left me-1"></i> Volver a Lotes
             </a>
+            {% else %}
+            <a href="{% url 'catalogo' %}" class="btn btn-pergamo btn-sm rounded-pill px-3 fw-semibold">
+                <i class="bi bi-arrow-left me-1"></i> Volver al catálogo
+            </a>
+            {% endif %}
         </div>
     </div>
 
@@ -264,16 +276,21 @@
                     {% endif %}
                     <li class="py-2 mt-1 border-top">
                         <span class="text-muted d-block mb-1">Georreferenciación (WGS84):</span>
-                        {% if ficha.finca.tiene_georreferenciacion %}
+                        {% if ficha.finca.tiene_georreferenciacion and ficha.finca.latitud is not None and ficha.finca.longitud is not None %}
                             <div class="d-flex align-items-center justify-content-between">
                                 <span class="badge bg-success-subtle text-success border border-success-subtle">
                                     <i class="bi bi-check2-circle me-1"></i> Lat: {{ ficha.finca.latitud }}, Long: {{ ficha.finca.longitud }}
                                 </span>
                                 <a href="https://www.google.com/maps?q={{ ficha.finca.latitud }},{{ ficha.finca.longitud }}" 
-                                   target="_blank" class="btn btn-outline-success btn-sm py-0 px-2 small no-print" title="Abrir en Google Maps">
+                                   target="_blank" rel="noopener noreferrer" class="btn btn-outline-success btn-sm py-0 px-2 small no-print" title="Abrir en Google Maps">
                                     <i class="bi bi-map"></i>
                                 </a>
                             </div>
+                        {% elif ficha.finca.tiene_georreferenciacion %}
+                            <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                <i class="bi bi-check2-circle me-1"></i> Finca georreferenciada
+                            </span>
+                            <small class="d-block text-muted mt-1">La ubicación exacta solo la ve el productor.</small>
                         {% else %}
                             <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
                                 <i class="bi bi-info-circle me-1"></i> Coordenadas no registradas
@@ -498,6 +515,27 @@
 
     </div>
 
+    {% if rol_actual|tiene_permiso:"lotes.crear" %}
+    <!-- Vista de gestión (productor / asociación): no se le ofrece "comprar" su propio lote. -->
+    <div class="card border-0 shadow-sm rounded-4 mt-4 p-4 bg-light-subtle no-print">
+        <div class="row align-items-center justify-content-between g-3">
+            <div class="col-md-8 text-md-start">
+                <h3 class="h5 fw-bold text-dark mb-1">Así ve este lote un comprador</h3>
+                <p class="text-muted mb-0 small">
+                    Esta ficha es la que consultan los compradores desde el catálogo comercial. Gestiona las manifestaciones de interés y las negociaciones desde tu panel.
+                </p>
+            </div>
+            <div class="col-md-4 text-md-end d-flex flex-wrap gap-2 justify-content-md-end">
+                <a href="{% url 'mis_manifestaciones_interes' %}" class="btn btn-success bg-success btn-sm rounded-pill px-3 fw-semibold">
+                    <i class="bi bi-bell me-1"></i> Ver interesados
+                </a>
+                <a href="{% url 'lote_detalle' ficha.id %}" class="btn btn-outline-pergamo btn-sm rounded-pill px-3">
+                    <i class="bi bi-gear me-1"></i> Gestionar lote
+                </a>
+            </div>
+        </div>
+    </div>
+    {% elif not rol_actual or rol_actual|tiene_permiso:"manifestaciones_interes.crear" %}
     <!-- SECCIÓN COMERCIAL INFERIOR (COMPRADORES / CATÁLOGO) -->
     <div class="card border-0 shadow-sm rounded-4 mt-4 p-4 text-center bg-light-subtle no-print">
         <div class="row align-items-center justify-content-between g-3">
@@ -516,7 +554,7 @@
                             id="btn-manifestar-interes-ficha">
                         <i class="bi bi-send-check me-1"></i> Manifestar Interés
                     </button>
-                    <a href="{% url 'catalogo' %}" class="btn btn-outline-primary btn-sm rounded-pill px-3 ms-md-2 mt-2 mt-md-0">
+                    <a href="{% url 'catalogo' %}" class="btn btn-outline-pergamo btn-sm rounded-pill px-3 ms-md-2 mt-2 mt-md-0">
                         <i class="bi bi-handbag me-1"></i> Ver Catálogo
                     </a>
                 {% else %}
@@ -527,7 +565,9 @@
             </div>
         </div>
     </div>
+    {% endif %}
 
+    {% if not rol_actual|tiene_permiso:"lotes.crear" and not rol_actual or not rol_actual|tiene_permiso:"lotes.crear" and rol_actual|tiene_permiso:"manifestaciones_interes.crear" %}
     <!-- Modal de Formulario para Manifestar Interés desde Ficha Digital (HU-22 / SCRUM-265) -->
     <div class="modal fade no-print" id="modalManifestarInteresFicha" tabindex="-1" aria-labelledby="modalFichaLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -668,10 +708,16 @@
                     <button type="button" class="btn btn-primary bg-primary px-4 fw-semibold rounded-pill" data-bs-dismiss="modal">
                         <i class="bi bi-check-lg me-1"></i> Entendido
                     </button>
+                    {% if rol_actual|tiene_permiso:"manifestaciones_interes.consultar_propias" %}
+                    <a href="{% url 'mis_intereses' %}" class="btn btn-outline-pergamo px-4 fw-semibold rounded-pill ms-2">
+                        <i class="bi bi-heart me-1"></i> Ver mis intereses
+                    </a>
+                    {% endif %}
                 </div>
             </div>
         </div>
     </div>
+    {% endif %}
 
 </div>
 {% endblock %}

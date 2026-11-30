@@ -3,53 +3,59 @@
 
 {% block title %}Negociación del lote {{ lote.codigo }} — Café Pérgamo{% endblock %}
 
-{% block content %}
-<div class="container py-5">
-    <!-- Encabezado -->
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
-        <div>
-            <h1 class="h3 fw-bold text-dark mb-1">Negociación del lote {{ lote.codigo }}</h1>
-            <p class="text-muted mb-0">
-                Registre cómo avanza el proceso comercial con este comprador.
-            </p>
-        </div>
-        <a href="{% url 'mis_manifestaciones_interes' %}" class="btn btn-outline-pergamo px-4 fw-semibold">
-            <i class="bi bi-arrow-left me-1"></i> Volver a Interesados
-        </a>
-    </div>
+{% block messages %}{% endblock %}
 
-    {% if messages %}
-        {% for message in messages %}
-            <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+{% block content %}
+<section class="pg-hero">
+    <div class="container">
+        <div class="pg-hero-fila">
+            <div>
+                <span class="pg-eyebrow"><i class="bi bi-chat-left-text-fill"></i> Negociación</span>
+                <h1 class="pg-hero-titulo">Negociación del lote {{ lote.codigo }}</h1>
+                <p class="pg-hero-texto">Registra cómo avanza el proceso comercial con este comprador.</p>
             </div>
-        {% endfor %}
+            <div class="pg-hero-acciones">
+                <a href="{% url 'mis_manifestaciones_interes' %}" class="btn pg-boton-claro">
+                    <i class="bi bi-arrow-left me-1"></i> Volver a Interesados
+                </a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="container pg-main">
+    {% if messages %}
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm" role="alert">
+        {{ message }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endfor %}
     {% endif %}
 
     <div class="row g-4">
         <!-- Resumen + historial -->
         <div class="col-lg-7">
-            <div class="card border-0 shadow-sm rounded-4 mb-4">
-                <div class="card-body p-4">
+            <article class="pg-card pg-espacio">
+                <div class="pg-card-cuerpo">
                     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
                         <div>
-                            <h5 class="fw-bold text-dark mb-1">Resumen</h5>
-                            <p class="text-muted small mb-0">
-                                <i class="bi bi-geo-alt text-danger me-1"></i>{{ lote.cosecha.finca.nombre }}
+                            <h2 class="pg-card-titulo">Resumen</h2>
+                            <p class="pg-card-texto">
+                                <i class="bi bi-geo-alt text-pergamo me-1"></i>{{ lote.cosecha.finca.nombre }}
                                 &middot; stock del lote: {{ lote.cantidad }} kg
                             </p>
                         </div>
                         {% if negociacion %}
                             {% if negociacion.estado == "ACEPTADA" %}
-                            <span class="badge bg-success fs-6">Aceptada</span>
+                            <span class="pg-pill pg-pill-ok"><i class="bi bi-check-circle-fill"></i>Aceptada</span>
                             {% elif negociacion.estado == "RECHAZADA" or negociacion.estado == "CANCELADA" %}
-                            <span class="badge bg-secondary fs-6">{{ negociacion.get_estado_display }}</span>
+                            <span class="pg-pill pg-pill-peligro"><i class="bi bi-x-circle-fill"></i>{{ negociacion.get_estado_display }}</span>
                             {% else %}
-                            <span class="badge bg-warning text-dark fs-6">{{ negociacion.get_estado_display }}</span>
+                            <span class="pg-pill pg-pill-alerta"><i class="bi bi-chat-dots-fill"></i>{{ negociacion.get_estado_display }}</span>
                             {% endif %}
                         {% else %}
-                        <span class="badge bg-light text-dark border fs-6">Sin avances todavía</span>
+                        <span class="pg-pill pg-pill-off">Sin avances todavía</span>
                         {% endif %}
                     </div>
                     <div class="small">
@@ -65,101 +71,106 @@
                         {% endif %}
                     </div>
                     {% if manifestacion.mensaje %}
-                    <p class="small text-secondary fst-italic bg-light rounded p-2 mt-3 mb-0">"{{ manifestacion.mensaje }}"</p>
+                    <p class="pg-cita mt-3 mb-0">"{{ manifestacion.mensaje }}"</p>
                     {% endif %}
                 </div>
-            </div>
+            </article>
 
-            <div class="card border-0 shadow-sm rounded-4">
-                <div class="card-body p-4">
-                    <h5 class="fw-bold text-dark mb-3">Historial de avances</h5>
-                    {% if avances %}
-                    <div class="table-responsive">
-                        <table class="table align-middle small mb-0">
-                            <thead>
-                                <tr class="text-muted">
-                                    <th>Registro</th>
-                                    <th>Estado</th>
-                                    <th class="text-end">Cantidad</th>
-                                    <th class="text-end">Precio/kg</th>
-                                    <th class="text-end">Presupuesto</th>
-                                    <th>Cierre estimado</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for a in avances %}
-                                <tr>
-                                    <td class="text-nowrap">{{ a.creado_en|date:"d/m/Y H:i" }}</td>
-                                    <td>
-                                        {% if a.estado == "ACEPTADA" %}<span class="badge bg-success">Aceptada</span>
-                                        {% elif a.estado == "RECHAZADA" %}<span class="badge bg-secondary">Rechazada</span>
-                                        {% else %}<span class="badge bg-warning text-dark">Abierta</span>{% endif %}
-                                    </td>
-                                    <td class="text-end text-nowrap">{{ a.cantidad_kg }} kg</td>
-                                    <td class="text-end text-nowrap">${{ a.precio_por_kg }}</td>
-                                    <td class="text-end text-nowrap">{% if a.presupuesto %}${{ a.presupuesto }}{% else %}&mdash;{% endif %}</td>
-                                    <td>{% if a.fecha_estimada_cierre %}{{ a.fecha_estimada_cierre|date:"d/m/Y" }}{% else %}&mdash;{% endif %}</td>
-                                </tr>
-                                {% if a.observaciones %}
-                                <tr>
-                                    <td></td>
-                                    <td colspan="5" class="text-secondary fst-italic pt-0">{{ a.observaciones }}</td>
-                                </tr>
-                                {% endif %}
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    {% else %}
-                    <p class="text-muted mb-0">Aún no hay avances registrados. Use el formulario para registrar el primero.</p>
-                    {% endif %}
+            <article class="pg-card">
+                <div class="pg-card-cuerpo pb-2">
+                    <h2 class="pg-card-titulo">Historial de avances</h2>
+                    <p class="pg-card-texto">Del más reciente al más antiguo.</p>
                 </div>
-            </div>
+                {% if avances %}
+                <div class="table-responsive">
+                    <table class="table align-middle small pg-tabla">
+                        <thead>
+                            <tr>
+                                <th>Registro</th>
+                                <th>Estado</th>
+                                <th class="text-end">Cantidad</th>
+                                <th class="text-end">Precio/kg</th>
+                                <th class="text-end">Presupuesto</th>
+                                <th>Cierre estimado</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for a in avances %}
+                            <tr>
+                                <td class="text-nowrap">{{ a.creado_en|date:"d/m/Y H:i" }}</td>
+                                <td>
+                                    {% if a.estado == "ACEPTADA" %}<span class="pg-pill pg-pill-ok">Aceptada</span>
+                                    {% elif a.estado == "RECHAZADA" %}<span class="pg-pill pg-pill-peligro">Rechazada</span>
+                                    {% else %}<span class="pg-pill pg-pill-alerta">Abierta</span>{% endif %}
+                                </td>
+                                <td class="text-end text-nowrap">{{ a.cantidad_kg }} kg</td>
+                                <td class="text-end text-nowrap">${{ a.precio_por_kg }}</td>
+                                <td class="text-end text-nowrap">{% if a.presupuesto %}${{ a.presupuesto }}{% else %}&mdash;{% endif %}</td>
+                                <td>{% if a.fecha_estimada_cierre %}{{ a.fecha_estimada_cierre|date:"d/m/Y" }}{% else %}&mdash;{% endif %}</td>
+                            </tr>
+                            {% if a.observaciones %}
+                            <tr>
+                                <td></td>
+                                <td colspan="5" class="text-secondary fst-italic pt-0">{{ a.observaciones }}</td>
+                            </tr>
+                            {% endif %}
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="pg-vacio">
+                    <span class="pg-vacio-icono"><i class="bi bi-clock-history"></i></span>
+                    <h3>Aún no hay avances registrados</h3>
+                    <p>Usa el formulario para registrar el primero.</p>
+                </div>
+                {% endif %}
+            </article>
         </div>
 
         <!-- Formulario -->
         <div class="col-lg-5">
-            <div class="card border-0 shadow-sm rounded-4">
-                <div class="card-body p-4">
-                    <h5 class="fw-bold text-dark mb-3">Registrar avance</h5>
+            <article class="pg-card">
+                <div class="pg-card-cuerpo">
+                    <h2 class="pg-card-titulo mb-3">Registrar avance</h2>
                     {% if puede_registrar %}
                     {% if form.non_field_errors %}
                     <div class="alert alert-danger" role="alert">{{ form.non_field_errors|join:" " }}</div>
                     {% endif %}
-                    <form method="post" novalidate>
+                    <form method="post" novalidate class="pg-form">
                         {% csrf_token %}
                         <div class="mb-3">
-                            <label for="id_estado" class="form-label fw-semibold">{{ form.estado.label }} <span class="text-danger">*</span></label>
+                            <label for="id_estado" class="pg-label">{{ form.estado.label }} <span class="text-danger">*</span></label>
                             {{ form.estado }}
                             {% if form.estado.errors %}<div class="small text-danger mt-1">{{ form.estado.errors|join:" " }}</div>{% endif %}
                             <div class="form-text">Aceptada o Rechazada cierran la negociación: después no se pueden registrar más avances.</div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-6">
-                                <label for="id_cantidad_kg" class="form-label fw-semibold">{{ form.cantidad_kg.label }} <span class="text-danger">*</span></label>
+                                <label for="id_cantidad_kg" class="pg-label">{{ form.cantidad_kg.label }} <span class="text-danger">*</span></label>
                                 {{ form.cantidad_kg }}
                                 {% if form.cantidad_kg.errors %}<div class="small text-danger mt-1">{{ form.cantidad_kg.errors|join:" " }}</div>{% endif %}
                             </div>
                             <div class="col-6">
-                                <label for="id_precio_por_kg" class="form-label fw-semibold">{{ form.precio_por_kg.label }} <span class="text-danger">*</span></label>
+                                <label for="id_precio_por_kg" class="pg-label">{{ form.precio_por_kg.label }} <span class="text-danger">*</span></label>
                                 {{ form.precio_por_kg }}
                                 {% if form.precio_por_kg.errors %}<div class="small text-danger mt-1">{{ form.precio_por_kg.errors|join:" " }}</div>{% endif %}
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-6">
-                                <label for="id_presupuesto" class="form-label fw-semibold">{{ form.presupuesto.label }}</label>
+                                <label for="id_presupuesto" class="pg-label">{{ form.presupuesto.label }}</label>
                                 {{ form.presupuesto }}
                                 {% if form.presupuesto.errors %}<div class="small text-danger mt-1">{{ form.presupuesto.errors|join:" " }}</div>{% endif %}
                             </div>
                             <div class="col-6">
-                                <label for="id_fecha_estimada_cierre" class="form-label fw-semibold">{{ form.fecha_estimada_cierre.label }}</label>
+                                <label for="id_fecha_estimada_cierre" class="pg-label">{{ form.fecha_estimada_cierre.label }}</label>
                                 {{ form.fecha_estimada_cierre }}
                                 {% if form.fecha_estimada_cierre.errors %}<div class="small text-danger mt-1">{{ form.fecha_estimada_cierre.errors|join:" " }}</div>{% endif %}
                             </div>
                         </div>
                         <div class="mb-4">
-                            <label for="id_observaciones" class="form-label fw-semibold">{{ form.observaciones.label }}</label>
+                            <label for="id_observaciones" class="pg-label">{{ form.observaciones.label }}</label>
                             {{ form.observaciones }}
                             {% if form.observaciones.errors %}<div class="small text-danger mt-1">{{ form.observaciones.errors|join:" " }}</div>{% endif %}
                         </div>
@@ -168,14 +179,14 @@
                         </button>
                     </form>
                     {% elif cerrada %}
-                    <div class="alert alert-light border mb-0">
+                    <div class="pg-cita">
                         <i class="bi bi-lock me-1"></i>Esta negociación ya fue <strong>{{ negociacion.get_estado_display|lower }}</strong>: no admite más avances.
                     </div>
                     {% else %}
                     <div class="alert alert-warning mb-0">El lote no está activo, así que no se pueden registrar avances.</div>
                     {% endif %}
                 </div>
-            </div>
+            </article>
         </div>
     </div>
 </div>

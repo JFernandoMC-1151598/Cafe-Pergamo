@@ -18,6 +18,8 @@ from typing import Optional, Tuple
 from .models import BitacoraCambioRol, Rol, Usuario
 
 CODIGO_ADMINISTRADOR = "ADMINISTRADOR"
+CODIGO_ASOCIACION = "ASOCIACION"
+CODIGO_PRODUCTOR = "PRODUCTOR"
 
 
 class CambioRolInvalido(Exception):
@@ -45,6 +47,44 @@ def _es_el_ultimo_administrador_activo(usuario: Usuario) -> bool:
     return not otros_administradores_activos.exists()
 
 
+def validar_conversion_a_asociacion(usuario: Usuario) -> None:
+    """
+    Reglas para convertir una cuenta en asociación:
+    1. Debe ser hoy un PRODUCTOR (no se pasa de comprador, operario o administrador a asociación).
+    2. No debe tener producción registrada: ninguna finca, cosecha ni lote, ni siquiera inactivos.
+       Una asociación no tiene fincas propias; su ámbito son los productores que se afilian a ella.
+    3. No debe estar afiliado a otra asociación (primero debe retirarse).
+
+    Lanza `CambioRolInvalido` con un mensaje claro para quien administra los usuarios.
+    """
+    # Import local: `fincas` también depende de `usuarios`.
+    from fincas.models import AfiliacionAsociacion, Cosecha, Finca, Lote
+
+    if usuario.rol.codigo != CODIGO_PRODUCTOR:
+        raise CambioRolInvalido(
+            "Solo un usuario con rol Productor puede convertirse en Asociación "
+            f"(esta cuenta es {usuario.rol.codigo.title()})."
+        )
+
+    n_fincas = Finca.objects.filter(productor_id=usuario.id).count()
+    if n_fincas:
+        n_cosechas = Cosecha.objects.filter(finca__productor_id=usuario.id).count()
+        n_lotes = Lote.objects.filter(cosecha__finca__productor_id=usuario.id).count()
+        raise CambioRolInvalido(
+            "No se puede convertir en Asociación una cuenta con producción registrada "
+            f"({n_fincas} finca{'s' if n_fincas != 1 else ''}, "
+            f"{n_cosechas} cosecha{'s' if n_cosechas != 1 else ''} y "
+            f"{n_lotes} lote{'s' if n_lotes != 1 else ''}). "
+            "Use una cuenta de productor sin fincas, cosechas ni lotes."
+        )
+
+    if AfiliacionAsociacion.objects.filter(productor_id=usuario.id, activo=True).exists():
+        raise CambioRolInvalido(
+            "Este productor está afiliado a otra asociación. Debe retirarse de ella "
+            "antes de convertirse en Asociación."
+        )
+
+
 def cambiar_rol_usuario(
     usuario: Usuario,
     nuevo_rol: Rol,
@@ -61,7 +101,9 @@ def cambiar_rol_usuario(
     datos ni se crea una entrada de bitácora.
 
     Lanza `CambioRolInvalido` cuando la reasignación dejaría el sistema
-    sin ningún administrador activo — la vista que llame a esta función
+    sin ningún administrador activo, o cuando se intenta convertir en
+    Asociación una cuenta que no cumple las reglas de
+    `validar_conversion_a_asociacion` — la vista que llame a esta función
     es responsable de traducir esa excepción a la respuesta adecuada
     (mensaje flash y redirección en la pantalla web, JSON 409 en la API).
 
@@ -70,6 +112,9 @@ def cambiar_rol_usuario(
     """
     if usuario.rol_id == nuevo_rol.id:
         return usuario, None
+
+    if nuevo_rol.codigo == CODIGO_ASOCIACION:
+        validar_conversion_a_asociacion(usuario)
 
     if _es_el_ultimo_administrador_activo(usuario):
         raise CambioRolInvalido(
