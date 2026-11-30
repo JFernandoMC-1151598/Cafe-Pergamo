@@ -16,7 +16,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from .models import BitacoraFichaDigital, CodigoQRLote, Cosecha, Finca, Lote, Municipio
+from .models import AfiliacionAsociacion, BitacoraFichaDigital, CodigoQRLote, Cosecha, Finca, Lote, Municipio
 from .services import (
     actualizar_visibilidad_codigo_qr,
     evaluar_acceso_lote,
@@ -24,6 +24,7 @@ from .services import (
 )
 from .tests import (
     _iniciar_sesion_comprador,
+    _iniciar_sesion_con_rol,
     _iniciar_sesion_productor,
 )
 
@@ -46,6 +47,7 @@ class _EntornoLoteQR(TestCase):
         )
         cls.lote = Lote.objects.create(
             codigo="LOTE-SEG-001", cosecha=cosecha, cantidad=Decimal("100.00"), activo=True,
+            publicado_en_catalogo=True,
         )
 
     def setUp(self):
@@ -270,3 +272,82 @@ class EvaluarAccesoLoteTests(_EntornoLoteQR):
         self.assertTrue(acceso["permitido"])
         self.assertIsNone(acceso["qr"])
         self.assertFalse(CodigoQRLote.objects.filter(lote=self.lote).exists())
+
+
+class PoliticaDeAccesoPorRolTests(_EntornoLoteQR):
+    """
+    Un tercero con sesión no ve cualquier lote por QR: solo el dueño, el administrador, la asociación
+    afiliada al productor, o cualquiera si el lote está publicado en el catálogo (que ya es abierto).
+    """
+
+    def _lote(self, publicado):
+        Lote.objects.filter(pk=self.lote.pk).update(publicado_en_catalogo=publicado)
+        return Lote.objects.select_related("cosecha__finca", "codigo_qr").get(pk=self.lote.pk)
+
+    def test_lote_no_publicado_solo_para_dueno_admin_y_asociacion_afiliada(self):
+        lote = self._lote(publicado=False)
+        asociacion, ajena = uuid.uuid4(), uuid.uuid4()
+        AfiliacionAsociacion.objects.create(asociacion_id=asociacion, productor_id=self.productor_id)
+        casos = [
+            ("dueño", str(self.productor_id), "PRODUCTOR", True),
+            ("administrador", str(uuid.uuid4()), "ADMINISTRADOR", True),
+            ("asociación afiliada", str(asociacion), "ASOCIACION", True),
+            ("asociación ajena", str(ajena), "ASOCIACION", False),
+            ("otro productor", str(self.otro_productor_id), "PRODUCTOR", False),
+            ("comprador", str(uuid.uuid4()), "COMPRADOR", False),
+            ("sin sesión", None, None, False),
+        ]
+        for nombre, usuario, rol, esperado in casos:
+            with self.subTest(quien=nombre):
+                acceso = evaluar_acceso_lote(lote, usuario, rol=rol)
+                self.assertEqual(acceso["permitido"], esperado)
+                if not esperado:
+                    self.assertEqual(acceso["status"], 403)
+
+    def test_asociacion_que_retiro_al_productor_pierde_el_acceso(self):
+        lote = self._lote(publicado=False)
+        asociacion = uuid.uuid4()
+        AfiliacionAsociacion.objects.create(asociacion_id=asociacion, productor_id=self.productor_id, activo=False)
+        self.assertFalse(evaluar_acceso_lote(lote, str(asociacion), rol="ASOCIACION")["permitido"])
+
+    def test_lote_publicado_en_catalogo_lo_ve_cualquiera(self):
+        lote = self._lote(publicado=True)
+        for usuario, rol in ((str(uuid.uuid4()), "COMPRADOR"), (str(self.otro_productor_id), "PRODUCTOR"), (None, None)):
+            with self.subTest(rol=rol):
+                self.assertTrue(evaluar_acceso_lote(lote, usuario, rol=rol)["permitido"])
+
+    def test_qr_privado_sigue_siendo_solo_del_dueno_aunque_este_publicado(self):
+        self._privado()
+        lote = self._lote(publicado=True)
+        for rol in ("ADMINISTRADOR", "COMPRADOR", "PRODUCTOR"):
+            with self.subTest(rol=rol):
+                self.assertEqual(evaluar_acceso_lote(lote, str(uuid.uuid4()), rol=rol)["status"], 403)
+        self.assertEqual(evaluar_acceso_lote(lote, str(self.productor_id), rol="PRODUCTOR")["status"], 200)
+
+    def test_por_la_web_un_comprador_no_ve_un_lote_no_publicado(self):
+        self._lote(publicado=False)
+        _iniciar_sesion_comprador(self.client)
+        urls = self._urls_publicas()
+        for clave in ("web_ficha_codigo", "web_qr", "web_publica", "api_ficha_codigo", "api_qr", "api_lote"):
+            with self.subTest(ruta=clave):
+                self.assertEqual(self.client.get(urls[clave]).status_code, 403)
+
+    def test_por_la_web_otro_productor_no_ve_un_lote_no_publicado_pero_el_dueno_si(self):
+        self._lote(publicado=False)
+        urls = self._urls_publicas()
+        _iniciar_sesion_productor(self.client, usuario_id=self.otro_productor_id)
+        self.assertEqual(self.client.get(urls["web_ficha_codigo"]).status_code, 403)
+        self.client.logout()
+        _iniciar_sesion_productor(self.client, usuario_id=self.productor_id)
+        self.assertEqual(self.client.get(urls["web_ficha_codigo"]).status_code, 200)
+
+    def test_el_administrador_y_la_asociacion_afiliada_ven_la_ficha_por_la_web(self):
+        self._lote(publicado=False)
+        asociacion = uuid.uuid4()
+        AfiliacionAsociacion.objects.create(asociacion_id=asociacion, productor_id=self.productor_id)
+        urls = self._urls_publicas()
+        _iniciar_sesion_con_rol(self.client, "ASOCIACION", usuario_id=asociacion)
+        self.assertEqual(self.client.get(urls["web_ficha_codigo"]).status_code, 200)
+        self.client.logout()
+        _iniciar_sesion_con_rol(self.client, "ADMINISTRADOR", usuario_id=uuid.uuid4())
+        self.assertEqual(self.client.get(urls["web_ficha_codigo"]).status_code, 200)

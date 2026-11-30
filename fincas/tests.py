@@ -186,6 +186,40 @@ def _asociacion_de_todos():
 
 
 
+def _lotes_publicados(cls):
+    """
+    Decorador para pruebas de ficha/QR que consultan lotes como un tercero: tras el `setUp` de la clase
+    publica en el catálogo todos los lotes creados. Un tercero (otro usuario, un comprador, un anónimo)
+    solo accede por QR a lotes publicados; el dueño, el administrador y la asociación afiliada no lo necesitan.
+    """
+    setup_original = cls.setUp
+
+    def setUp(self):
+        setup_original(self)
+        Lote.objects.update(publicado_en_catalogo=True)
+
+    cls.setUp = setUp
+    return cls
+
+
+def _consulta_como_dueno(atributo_productor):
+    """
+    Decorador para pruebas que crean lotes dentro del propio test: tras el `setUp` inicia sesión como
+    el productor dueño (el dueño siempre accede a la ficha de su lote, publicado o no).
+    """
+    def aplicar(cls):
+        setup_original = cls.setUp
+
+        def setUp(self):
+            setup_original(self)
+            _iniciar_sesion_productor(self.client, usuario_id=getattr(self, atributo_productor))
+
+        cls.setUp = setUp
+        return cls
+
+    return aplicar
+
+
 def _iniciar_sesion_asociacion_de(client, *productores):
     """
     Inicia sesión como una asociación nueva afiliada solo a los productores indicados.
@@ -3847,6 +3881,7 @@ class HU16HistorialEstadoComercialTests(TestCase):
         )
 
 
+@_lotes_publicados
 class HU16EstadoComercialApiTests(TestCase):
     """Pruebas del endpoint de consulta de estado comercial de HU16-ST5."""
 
@@ -6474,6 +6509,7 @@ class ReglasRegistroEtapasHU14ST3ST4Tests(TestCase):
         self.assertEqual(EtapaBeneficio.objects.count(), 1)
 
 
+@_lotes_publicados
 class FichaDigitalStructureTests(TestCase):
     """
     Pruebas unitarias para HU17-ST4 (SCRUM-169): Definir la estructura y campos de la ficha digital.
@@ -6697,6 +6733,7 @@ class FichaDigitalStructureTests(TestCase):
 # =============================================================================
 
 
+@_lotes_publicados
 class FichaDigitalAPITests(TestCase):
     """
     Pruebas de integración para el endpoint REST GET /fincas/api/lotes/<codigo>/ficha/ (HU-17 / SCRUM-167).
@@ -6818,6 +6855,7 @@ class FichaDigitalAPITests(TestCase):
 # =============================================================================
 
 
+@_lotes_publicados
 class FichaDigitalWebTests(TestCase):
     """
     Pruebas de la interfaz web para la Ficha Digital Consolidada por Lote (HU-17 / SCRUM-168).
@@ -6922,6 +6960,7 @@ class FichaDigitalWebTests(TestCase):
 # SUITE HU-17 (SCRUM-171): VALIDACIÓN DE CONSISTENCIA Y COMPLETITUD DE DATOS
 # ==============================================================================
 
+@_lotes_publicados
 class FichaDigitalConsistenciaCompletitudTests(TestCase):
     """
     Pruebas automatizadas para HU17-ST6 (SCRUM-171): Validar la consistencia y
@@ -7140,6 +7179,7 @@ class FichaDigitalConsistenciaCompletitudTests(TestCase):
 # SUITE HU-17 (SCRUM-172): AUDITORÍA Y BITÁCORA DE LA FICHA DIGITAL
 # ==============================================================================
 
+@_lotes_publicados
 class FichaDigitalAuditoriaTests(TestCase):
     """
     Pruebas automatizadas para HU17-ST7 (SCRUM-172): Registrar auditoría de
@@ -7278,6 +7318,7 @@ class FichaDigitalAuditoriaTests(TestCase):
 # SUITE HU-17 (SCRUM-173): PRUEBAS INTEGRALES DE GENERACIÓN Y ACTUALIZACIÓN (E2E)
 # ==============================================================================
 
+@_consulta_como_dueno("productor_uuid")
 class FichaDigitalGeneracionActualizacionE2ETests(TestCase):
     """
     Pruebas integrales de punta a punta (E2E) para HU17-ST8 (SCRUM-173):
@@ -8429,6 +8470,7 @@ class CodigoQRGeneracionAutomaticaTests(TestCase):
 # SUITE HU-18 (SCRUM-177): CONSULTA DE FICHA DIGITAL DESDE EL QR (ST3)
 # ==============================================================================
 
+@_lotes_publicados
 class CodigoQRConsultaFichaTests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST3 (SCRUM-177):
@@ -8634,6 +8676,7 @@ class CodigoQRConsultaFichaTests(TestCase):
         self.assertIn("error", resp_inactivo.json())
 
 
+@_lotes_publicados
 class CodigoQRControlVisibilidadTests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST4 (SCRUM-178):
@@ -9071,6 +9114,7 @@ class CodigoQRVisualizacionGestionTests(TestCase):
         self.assertContains(response, "QR-LOTGESTIONQR01")
 
 
+@_lotes_publicados
 class CodigoQRDescargaImpresionTests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST7 (SCRUM-180):
@@ -9280,6 +9324,7 @@ class CodigoQRDescargaImpresionTests(TestCase):
         self.assertContains(resp_detalle, reverse("lote_qr_imprimir", kwargs={"pk": self.lote.pk}))
 
 
+@_lotes_publicados
 class CodigoQRCertificacionUnicidadE2ETests(TestCase):
     """
     Batería de pruebas automatizadas para HU18-ST8 (SCRUM-181):

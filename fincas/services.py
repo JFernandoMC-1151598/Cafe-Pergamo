@@ -2699,7 +2699,11 @@ def verificar_permiso_visibilidad_qr(
     )
 
 
-def evaluar_acceso_lote(lote: Lote, usuario_id: Optional[Union[uuid.UUID, str]] = None) -> Dict[str, Any]:
+def evaluar_acceso_lote(
+    lote: Lote,
+    usuario_id: Optional[Union[uuid.UUID, str]] = None,
+    rol: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Puerta única de acceso a la información de un lote por canales públicos
     (ficha web/API, escaneo de QR, detalle por API). Seguridad del QR.
@@ -2709,7 +2713,9 @@ def evaluar_acceso_lote(lote: Lote, usuario_id: Optional[Union[uuid.UUID, str]] 
     2. Un lote dado de baja deja de ser consultable por terceros (404).
     3. Un QR desactivado revoca el acceso de terceros por cualquier ruta (404).
     4. Un QR PRIVADO solo lo ve el dueño (403).
-    5. Sin registro de QR se asume visibilidad pública (no se crea nada al consultar).
+    5. Un tercero solo accede si es administrador, la asociación a la que está afiliado el productor, o si
+       el lote está publicado en el catálogo (que ya es de consulta abierta). Cualquier otro usuario con
+       sesión —otro productor, una asociación ajena, un comprador ante un lote no publicado— recibe 403.
 
     Retorna: {permitido, es_propietario, motivo, status, qr}
     """
@@ -2747,7 +2753,20 @@ def evaluar_acceso_lote(lote: Lote, usuario_id: Optional[Union[uuid.UUID, str]] 
         puede, _, motivo = verificar_permiso_visibilidad_qr(qr, usuario_id)
         if not puede:
             return _resultado(False, motivo, 403)
-    return _resultado(True, "Acceso público concedido.", 200)
+
+    rol_norm = str(rol or "").upper()
+    if rol_norm in ("ADMINISTRADOR", "SUPERADMIN"):
+        return _resultado(True, "Acceso concedido al administrador.", 200)
+    if (
+        rol_norm == "ASOCIACION"
+        and usuario_id
+        and productor_dueno_id
+        and str(productor_dueno_id) in {str(i) for i in ids_productores_afiliados(usuario_id)}
+    ):
+        return _resultado(True, "Acceso concedido a la asociación del productor.", 200)
+    if lote.publicado_en_catalogo:
+        return _resultado(True, "Lote publicado en el catálogo.", 200)
+    return _resultado(False, "Este lote no está disponible para tu cuenta.", 403)
 
 
 def sanitizar_ficha_por_visibilidad(
