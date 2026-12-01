@@ -45,6 +45,9 @@
             <!-- Formulario de Inicio de Sesión -->
             <form id="loginForm" action="{% url 'login' %}" method="POST" novalidate>
                 {% csrf_token %}
+                {% if next %}
+                <input type="hidden" name="next" value="{{ next }}">
+                {% endif %}
 
                 <!-- Campo Correo Electrónico -->
                 <div class="login-field">
