@@ -2206,7 +2206,8 @@ main {
     background:
         linear-gradient(105deg, rgba(27, 16, 10, 0.95) 0%, rgba(43, 24, 16, 0.88) 55%, rgba(43, 24, 16, 0.6) 100%),
         url('../img/hero-coffee.jpg') center 35% / cover no-repeat;
-    overflow: hidden;
+    /* visible para no recortar menús desplegables (ej. Exportar en Mis Lotes) */
+    overflow: visible;
 }
 
 .pg-hero::after {
@@ -2219,7 +2220,8 @@ main {
 
 .pg-hero-fila {
     position: relative;
-    z-index: 1;
+    /* Por encima de .pg-main (z-index: 2) para que dropdowns del hero no queden tapados */
+    z-index: 10;
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
@@ -2282,6 +2284,12 @@ main {
 .pg-hero-chips li i { color: #F1CAA3; }
 
 .pg-hero-acciones { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+
+.pg-hero-acciones .dropdown-menu {
+    z-index: 1020;
+    border: 1px solid var(--pergamo-border);
+    box-shadow: 0 14px 32px rgba(43, 24, 16, 0.18);
+}
 
 .pg-boton-claro {
     background: #FFFFFF;
